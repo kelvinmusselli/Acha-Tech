@@ -1,0 +1,266 @@
+import { describe, expect, it } from 'vitest';
+import { createHash } from 'node:crypto';
+import { signShopee, ShopeeClient } from '../src/shopee.ts';
+import { normalizeOffer, passesFilters, scoreProduct } from '../src/catalog.ts';
+import { inWindow, localDay } from '../src/time.ts';
+import { open, seal } from '../src/crypto.ts';
+import { buildCaption } from '../src/copy.ts';
+import { parseMLCommand, isMercadoLivreUrl } from '../src/mercadolivre.ts';
+import { aggregate } from '../src/reports.ts';
+import { shouldPost, pickCandidates, registerPost } from '../src/scheduler.ts';
+import { emptyState } from '../src/store.ts';
+import { loadConfig, validateConfig, loadEnv } from '../src/config.ts';
+import type { Config, Product } from '../src/types.ts';
+
+const config: Config = loadConfig();
+
+const product = (over: Partial<Product> = {}): Product => ({
+  id: 'shopee:1',
+  marketplace: 'shopee',
+  itemId: '1',
+  name: 'Fone Bluetooth TWS',
+  price: 99.9,
+  priceMax: 109.9,
+  discount: 30,
+  sales: 5000,
+  rating: 4.8,
+  commissionRate: 0.1,
+  commissionValue: 9.99,
+  image: 'https://x/img.png',
+  productLink: 'https://shopee.com.br/p/1',
+  offerLink: 'https://s.shopee.com.br/o1',
+  shop: 'Loja',
+  niche: 'audio',
+  index: 70,
+  seenAt: new Date().toISOString(),
+  ...over,
+});
+
+describe('Shopee', () => {
+  it('assina como a documentação: sha256(AppId + Timestamp + Payload + Secret)', () => {
+    const payload = '{"query":"{ x }"}';
+    const expected = createHash('sha256').update(`123${1700000000}${payload}segredo`).digest('hex');
+    expect(signShopee('123', 1700000000, payload, 'segredo')).toBe(expected);
+    expect(expected).toMatch(/^[a-f0-9]{64}$/);
+  });
+
+  it('envia o cabeçalho Authorization com a assinatura do corpo exato', async () => {
+    let seen: { headers: Record<string, string>; body: string } | null = null;
+    const client = new ShopeeClient('111', 'abc', async (_u, init) => {
+      seen = { headers: init!.headers as Record<string, string>, body: String(init!.body) };
+      return new Response(JSON.stringify({ data: { productOfferV2: { nodes: [] } } }));
+    }, () => 1_700_000_000_000);
+    await client.productOffers({ keyword: 'fone', sortType: 2, limit: 10 });
+    const auth = seen!.headers.Authorization;
+    expect(auth).toBe(`SHA256 Credential=111, Timestamp=1700000000, Signature=${signShopee('111', 1700000000, seen!.body, 'abc')}`);
+    expect(seen!.body).toContain('keyword: \\"fone\\"');
+  });
+
+  it('não repete em erro de assinatura e explica o problema', async () => {
+    let calls = 0;
+    const client = new ShopeeClient('1', '2', async () => {
+      calls++;
+      return new Response(JSON.stringify({ errors: [{ message: 'Invalid Signature', extensions: { code: 10020, message: 'Invalid Signature' } }] }));
+    }, Date.now, async () => {});
+    await expect(client.productOffers({ keyword: 'x' })).rejects.toThrow(/SHOPEE_APP_ID/);
+    expect(calls).toBe(1);
+  });
+
+  it('tenta de novo em limite de requisições', async () => {
+    let calls = 0;
+    const client = new ShopeeClient('1', '2', async () => {
+      calls++;
+      if (calls < 3) return new Response(JSON.stringify({ errors: [{ message: 'rate', extensions: { code: 10030 } }] }));
+      return new Response(JSON.stringify({ data: { productOfferV2: { nodes: [{ itemId: 5 }] } } }));
+    }, Date.now, async () => {});
+    const nodes = await client.productOffers({ keyword: 'x' });
+    expect(calls).toBe(3);
+    expect(nodes).toHaveLength(1);
+  });
+
+  it('limpa subIds para o formato aceito', async () => {
+    let body = '';
+    const client = new ShopeeClient('1', '2', async (_u, init) => {
+      body = String(init!.body);
+      return new Response(JSON.stringify({ data: { generateShortLink: { shortLink: 'https://s.shopee.com.br/abc' } } }));
+    });
+    const link = await client.shortLink('https://shopee.com.br/p/1', ['acha-tech', 'tg', 'casa inteligente', 'p1', 'x', 'extra']);
+    expect(link).toBe('https://s.shopee.com.br/abc');
+    expect(body).toContain('[\\"achatech\\",\\"tg\\",\\"casainteligente\\",\\"p1\\",\\"x\\"]');
+  });
+});
+
+describe('Catálogo e índice', () => {
+  it('normaliza ofertas sem inventar campos', () => {
+    const p = normalizeOffer({ itemId: 9, productName: 'Produto', productLink: 'https://s/p', priceMin: '49.90', commissionRate: '0.12', priceDiscountRate: 25, sales: '1200', ratingStar: '4.7' }, 'casa', 'now')!;
+    expect(p.price).toBe(49.9);
+    expect(p.commissionRate).toBeCloseTo(0.12);
+    expect(p.commissionValue).toBeCloseTo(5.99);
+    expect(p.image).toBeNull();
+    expect(normalizeOffer({ productName: 'sem id' }, 'casa', 'now')).toBeNull();
+  });
+
+  it('aceita comissão em percentual inteiro', () => {
+    const p = normalizeOffer({ itemId: 1, productName: 'x', productLink: 'https://s', commissionRate: '12' }, 'c', 'n')!;
+    expect(p.commissionRate).toBeCloseTo(0.12);
+  });
+
+  it('índice cresce com comissão, vendas, nota e desconto e fica entre 0 e 100', () => {
+    const w = config.pesosDoIndice;
+    const low = scoreProduct(product({ commissionRate: 0.02, sales: 10, rating: 4.1, discount: 0 }), w);
+    const high = scoreProduct(product({ commissionRate: 0.2, sales: 50000, rating: 5, discount: 70 }), w);
+    expect(high).toBe(100);
+    expect(low).toBeGreaterThanOrEqual(0);
+    expect(high).toBeGreaterThan(low);
+  });
+
+  it('filtra por nota, preço, comissão e vendas', () => {
+    const f = config.filtros;
+    expect(passesFilters(product(), f)).toBe(true);
+    expect(passesFilters(product({ rating: 4.2 }), f)).toBe(false);
+    expect(passesFilters(product({ price: 20 }), f)).toBe(false);
+    expect(passesFilters(product({ commissionRate: 0.01 }), f)).toBe(false);
+    expect(passesFilters(product({ sales: 3 }), f)).toBe(false);
+    expect(passesFilters(product({ price: null }), f)).toBe(false);
+  });
+});
+
+describe('Horário', () => {
+  it('usa o horário de Brasília', () => {
+    expect(localDay(new Date('2026-11-09T02:30:00Z'), 'America/Sao_Paulo')).toBe('2026-11-08');
+    expect(inWindow(new Date('2026-11-08T12:00:00Z'), 'America/Sao_Paulo', '09:00', '22:00')).toBe(true); // 09:00 local
+    expect(inWindow(new Date('2026-11-08T11:59:00Z'), 'America/Sao_Paulo', '09:00', '22:00')).toBe(false); // 08:59
+    expect(inWindow(new Date('2026-11-09T01:00:00Z'), 'America/Sao_Paulo', '09:00', '22:00')).toBe(false); // 22:00
+    expect(inWindow(new Date('2026-11-09T02:00:00Z'), 'America/Sao_Paulo', '22:00', '02:00')).toBe(true); // 23:00
+  });
+});
+
+describe('Criptografia', () => {
+  it('ida e volta com a senha certa, falha com a errada', async () => {
+    const data = { a: 1, nome: 'Ação ✓' };
+    const s = await seal(data, 'senha');
+    expect(JSON.stringify(s)).not.toContain('Ação');
+    expect(await open(s, 'senha')).toEqual(data);
+    await expect(open(s, 'errada')).rejects.toThrow(/Senha/);
+  });
+});
+
+describe('Legenda', () => {
+  it('usa só dados reais, escapa HTML e marca como publicidade', () => {
+    const c = buildCaption({ hook: 'Achado', name: 'Fone <b>TWS</b> & case', price: 89.9, discount: 30, rating: 4.8, sales: 2300, marketplace: 'shopee', link: 'https://s.shopee.com.br/x' });
+    expect(c).toContain('Fone &lt;b&gt;TWS&lt;/b&gt; &amp; case');
+    expect(c).toContain('R$ 89,90');
+    expect(c).toContain('(-30%)');
+    expect(c).toContain('⭐ 4,8');
+    expect(c).toContain('#publi');
+    expect(c.length).toBeLessThanOrEqual(1024);
+  });
+  it('sem preço conhecido, não inventa valor', () => {
+    const c = buildCaption({ hook: 'x', name: 'y', price: null, marketplace: 'mercadolivre', link: 'https://mercadolivre.com/sec/1' });
+    expect(c).toContain('Confira o preço atualizado no link');
+    expect(c).not.toMatch(/R\$/);
+  });
+});
+
+describe('Mercado Livre', () => {
+  it('reconhece links do Mercado Livre', () => {
+    expect(isMercadoLivreUrl('https://mercadolivre.com/sec/abc')).toBe(true);
+    expect(isMercadoLivreUrl('https://www.mercadolivre.com.br/social/x')).toBe(true);
+    expect(isMercadoLivreUrl('https://meli.la/abc')).toBe(true);
+    expect(isMercadoLivreUrl('https://shopee.com.br/x')).toBe(false);
+    expect(isMercadoLivreUrl('https://mercadolivre.com.br.golpe.com/x')).toBe(false);
+  });
+  it('lê /ml com nome e preço opcionais', () => {
+    expect(parseMLCommand('/ml https://mercadolivre.com/sec/abc | Ventilador | 1.299,90')).toEqual({ link: 'https://mercadolivre.com/sec/abc', title: 'Ventilador', price: 1299.9 });
+    expect(parseMLCommand('/ml https://mercadolivre.com/sec/abc')).toEqual({ link: 'https://mercadolivre.com/sec/abc', title: null, price: null });
+    expect('error' in parseMLCommand('/ml')).toBe(true);
+    expect('error' in parseMLCommand('/ml https://evil.com/x')).toBe(true);
+  });
+});
+
+describe('Relatórios', () => {
+  it('soma por dia, separa o que veio do app e ignora cancelados', () => {
+    const t = Date.UTC(2026, 10, 8, 15) / 1000; // 12:00 em Brasília
+    const days = aggregate(
+      [
+        { purchaseTime: t, utmContent: 'achatech-tg-casa', orders: [{ orderStatus: 'COMPLETED', items: [{ itemTotalCommission: '5.50' }] }] },
+        { purchaseTime: t, utmContent: 'outro', orders: [{ orderStatus: 'PENDING', items: [{ itemTotalCommission: '2' }] }] },
+        { purchaseTime: t, utmContent: 'achatech', orders: [{ orderStatus: 'CANCELLED', items: [{ itemTotalCommission: '9' }] }] },
+      ],
+      'America/Sao_Paulo',
+    );
+    expect(days['2026-11-08']).toEqual({ commission: 7.5, orders: 2, appCommission: 5.5, appOrders: 1, pendingCommission: 2, cancelledOrders: 1 });
+  });
+});
+
+describe('Agendador', () => {
+  const at = (iso: string) => new Date(iso);
+  const ready = () => {
+    const s = emptyState(new Date());
+    s.telegram.channelId = -100;
+    return s;
+  };
+
+  it('respeita pausa, canal, janela, intervalo e teto', () => {
+    const noon = at('2026-11-08T15:00:00Z'); // 12:00 Brasília
+    expect(shouldPost(ready(), config, noon)).toEqual({ post: true, slots: 1 });
+    const paused = ready();
+    paused.paused = { telegram: true, reason: 'teste' };
+    expect(shouldPost(paused, config, noon).post).toBe(false);
+    const noChannel = emptyState(new Date());
+    expect(shouldPost(noChannel, config, noon)).toMatchObject({ post: false, reason: expect.stringContaining('canal') });
+    expect(shouldPost(ready(), config, at('2026-11-08T07:00:00Z'))).toMatchObject({ post: false, reason: expect.stringContaining('janela') });
+    const waiting = ready();
+    waiting.schedule.nextPostAt = at('2026-11-08T15:30:00Z').toISOString();
+    expect(shouldPost(waiting, config, noon).post).toBe(false);
+    const full = ready();
+    full.schedule = { day: '2026-11-08', countToday: config.disparo.tetoDiarioPorCanal, nextPostAt: null };
+    expect(shouldPost(full, config, noon)).toMatchObject({ post: false, reason: expect.stringContaining('teto') });
+  });
+
+  it('zera a contagem no dia seguinte e sorteia o intervalo dentro dos limites', () => {
+    const s = ready();
+    s.schedule = { day: '2026-11-07', countToday: 20, nextPostAt: null };
+    registerPost(s, config, at('2026-11-08T15:00:00Z'), () => 0.5);
+    expect(s.schedule.countToday).toBe(1);
+    const mins = (new Date(s.schedule.nextPostAt!).getTime() - at('2026-11-08T15:00:00Z').getTime()) / 60000;
+    expect(mins).toBeGreaterThanOrEqual(config.disparo.intervaloMinMinutos);
+    expect(mins).toBeLessThanOrEqual(config.disparo.intervaloMaxMinutos);
+  });
+
+  it('prioriza Mercado Livre, alterna nichos e não repete produto recente', () => {
+    const s = ready();
+    const now = at('2026-11-08T15:00:00Z');
+    s.catalog.products = [
+      product({ id: 'shopee:a', niche: 'audio', index: 90 }),
+      product({ id: 'shopee:b', niche: 'audio', index: 85 }),
+      product({ id: 'shopee:c', niche: 'casa', index: 60 }),
+    ];
+    s.posts = [{ id: 'x', at: at('2026-11-08T14:00:00Z').toISOString(), channel: 'telegram', marketplace: 'shopee', productId: 'shopee:a', name: 'a', price: 1, link: '', niche: 'audio', index: 90, ok: true }];
+    s.mlQueue = [{ id: 'm1', link: 'https://mercadolivre.com/sec/1', title: null, price: null, image: null, addedAt: now.toISOString(), status: 'pendente' }];
+    const picks = pickCandidates(s, config, now, 3);
+    expect(picks[0].kind).toBe('ml');
+    const ids = picks.filter((p) => p.kind === 'shopee').map((p) => (p as { product: Product }).product.id);
+    expect(ids).not.toContain('shopee:a'); // postado há 1 h
+    expect(ids[0]).toBe('shopee:c'); // nicho "casa" está há mais tempo sem post
+    expect(ids).toContain('shopee:b');
+  });
+});
+
+describe('Configuração', () => {
+  it('o arquivo padrão é válido', () => {
+    expect(() => validateConfig(config)).not.toThrow();
+  });
+  it('recusa configuração errada com mensagem clara', () => {
+    const bad = structuredClone(config);
+    bad.disparo.janelaInicio = '9h';
+    bad.filtros.precoMaximo = 1;
+    expect(() => validateConfig(bad)).toThrow(/janelaInicio[\s\S]*precoMaximo/);
+  });
+  it('lê segredos do ambiente', () => {
+    const env = loadEnv({ SHOPEE_APP_ID: ' 1 ', SHOPEE_SECRET: '', TELEGRAM_OWNER_ID: '123', DASHBOARD_PASSWORD: 'x' } as NodeJS.ProcessEnv);
+    expect(env.shopeeAppId).toBe('1');
+    expect(env.shopeeSecret).toBeNull();
+    expect(env.telegramOwnerId).toBe(123);
+  });
+});

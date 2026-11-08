@@ -1,0 +1,120 @@
+# Acha Tech
+
+Robô de afiliado que trabalha sozinho, 24 horas por dia, de graça, no GitHub:
+
+1. Busca na **Shopee** (Open API oficial de afiliados) os produtos mais vendidos e de maior comissão dos seus nichos.
+2. Dá um **índice de 0 a 100** a cada produto (comissão, vendas, nota e desconto) e guarda os melhores.
+3. Gera o **link de afiliado** da sua conta, com marcação para saber quais vendas vieram do robô.
+4. Monta a **arte** (foto real do produto, preço, desconto) e a **legenda**.
+5. **Posta no seu canal do Telegram**, dentro da janela de horário, com intervalo sorteado e limite diário.
+6. Aceita links do **Mercado Livre** que você manda para o bot (`/ml LINK`) e posta com prioridade.
+7. Lê o **relatório de comissões** da Shopee e mostra tudo num **painel** que abre no celular e no computador.
+
+Você só acompanha pelo painel e pelo resumo que o bot manda toda noite.
+
+---
+
+## Como funciona por dentro
+
+| Peça | Onde fica | Custo |
+| --- | --- | --- |
+| Robô (roda a cada 15 min) | GitHub Actions do seu repositório | Grátis (repositório público) |
+| Painel | GitHub Pages: `https://SEU-USUARIO.github.io/acha-tech/` | Grátis |
+| Seus dados (comissões, pedidos, histórico) | Arquivo `data.enc.json`, **criptografado** com a senha do painel | Grátis |
+| Senhas e chaves | "Secrets" do GitHub (ninguém vê, nem no código) | Grátis |
+
+O código é público, mas os seus números não: sem a senha do painel, o arquivo de dados é ilegível.
+
+---
+
+## Instalação passo a passo
+
+### 1. Telegram (no seu celular)
+1. Instale o Telegram e crie sua conta com o seu número (chega um código por SMS).
+2. Abra a conversa com **@BotFather** → mande `/newbot`.
+3. Nome do bot: `Achadinhos Tech Ofertas`. Usuário: algo terminado em `bot`, ex.: `achadinhostech_ofertas_bot`.
+4. O BotFather responde com um **token** (parece `123456789:AAH...`). Guarde — é o `TELEGRAM_BOT_TOKEN`.
+
+### 2. Shopee (no computador ou celular)
+1. Entre no portal de afiliados: `affiliate.shopee.com.br`.
+2. Procure **Open API** e peça acesso. A Shopee libera um **AppID** e um **Secret** (pode levar até 2 semanas).
+3. Enquanto não chega, o robô já funciona para o Mercado Livre e o painel mostra "Shopee: aguardando".
+
+### 3. Segredos no GitHub
+No repositório `acha-tech`: **Settings → Secrets and variables → Actions → New repository secret**. Crie:
+
+| Nome | O que colocar | Obrigatório |
+| --- | --- | --- |
+| `DASHBOARD_PASSWORD` | Uma senha longa só sua (é ela que abre o painel) | Sim |
+| `TELEGRAM_BOT_TOKEN` | O token do BotFather | Sim |
+| `SHOPEE_APP_ID` | AppID da Open API | Quando chegar |
+| `SHOPEE_SECRET` | Secret da Open API | Quando chegar |
+| `ANTHROPIC_API_KEY` | Chave da Claude API para frases de abertura variadas | Opcional |
+
+### 4. Primeira rodada
+1. Aba **Actions** → se aparecer um aviso, clique em **"I understand my workflows, go ahead and enable them"**.
+2. Clique em **Acha Tech — rodada do robô** → **Run workflow**.
+3. Quando ficar verde (1–2 min): **Settings → Pages → Branch: `gh-pages` / `(root)` → Save**.
+4. Em alguns minutos o painel abre em `https://SEU-USUARIO.github.io/acha-tech/`. No celular, use "Adicionar à tela de início".
+
+### 5. Ligar o bot ao seu canal
+1. No Telegram, mande `/start` para o seu bot. Na rodada seguinte (até 15 min), ele responde e passa a obedecer só você.
+2. Crie um **canal** (ex.: "Achadinhos Tech"), coloque a logo como foto.
+3. No canal: **Administradores → Adicionar administrador → seu bot**, com permissão de **publicar mensagens**.
+4. Pronto: o bot avisa que o canal foi conectado e começa a postar na janela de horário.
+
+---
+
+## Comandos do bot
+
+| Comando | O que faz |
+| --- | --- |
+| `/status` | Como está o robô agora |
+| `/relatorio` | Comissões de ontem, 7 e 30 dias |
+| `/pausar` · `/retomar` | Para e volta a postar |
+| `/agora` | Posta na próxima rodada, sem esperar o intervalo |
+| `/ml LINK` | Agenda um link de afiliado do Mercado Livre (opcional: `/ml LINK \| nome \| 129,90`) |
+| `/fila` | Mostra os links do Mercado Livre na fila |
+
+O robô lê os comandos a cada rodada, então a resposta chega em até ~15 minutos.
+
+**Mercado Livre:** ele não tem API pública para gerar link de afiliado. Gere o link no portal (**Ferramentas › Gerador de link**) e mande para o bot com `/ml`. O robô busca foto e preço na página e posta antes dos produtos da Shopee.
+
+---
+
+## Ajustes
+
+Tudo fica em `config/acha-tech.json` (o painel tem um botão "Editar configurações"):
+
+- **nichos** e **palavras-chave** que o robô pesquisa;
+- **filtros**: nota mínima (4,6), preço entre R$ 79 e R$ 600, comissão mínima, vendas mínimas;
+- **pesos do índice**;
+- **disparo**: janela (09:00–22:00), intervalo sorteado (25–45 min), produtos por rodada, limite diário (20), dias sem repetir produto;
+- hora do resumo diário.
+
+Salve o arquivo e a próxima rodada já usa os novos valores. Se algo estiver inválido, a rodada falha com uma mensagem dizendo o que corrigir.
+
+---
+
+## Regras que o robô segue
+
+- Usa **só dados reais** da Shopee ou da página do Mercado Livre — nunca inventa especificação, preço ou avaliação.
+- **Confere o preço** na Shopee segundos antes de postar; se mudou ou saiu dos filtros, pula o produto.
+- Marca todo post com **#publi · link de afiliado**.
+- Limite diário e intervalo sorteado para não virar spam; **pausa sozinho** depois de 3 falhas seguidas e te avisa.
+- Não posta em grupos de terceiros nem copia posts de outros canais.
+
+O que o robô **não** garante: vendas. Ele faz o trabalho operacional; o resultado depende de quantas pessoas seguem o canal. Divulgue o canal para crescer a base.
+
+---
+
+## Para desenvolvedores
+
+```bash
+npm ci
+npm test          # testes (inclui um dia inteiro simulado)
+npm run demo      # uma rodada com Shopee e Telegram simulados
+npx tsx scripts/demo-history.ts && npm run preview   # painel em http://localhost:4173 (senha: demo)
+```
+
+Fontes Inter (OFL) em `assets/fonts`.

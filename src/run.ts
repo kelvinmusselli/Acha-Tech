@@ -1,0 +1,266 @@
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { loadConfig, loadEnv } from './config.ts';
+import type { Config, Env, MLItem, PostRecord, Product, State } from './types.ts';
+import { ShopeeClient, type FetchLike } from './shopee.ts';
+import { TelegramClient } from './telegram.ts';
+import { refreshCatalog, normalizeOffer, scoreProduct, passesFilters } from './catalog.ts';
+import { shouldPost, pickCandidates, registerPost } from './scheduler.ts';
+import { aiHook, buildCaption, escapeHtml, pickHook } from './copy.ts';
+import { downloadImage, renderCard } from './card.ts';
+import { enrichML } from './mercadolivre.ts';
+import { APP_TAG, fetchReport } from './reports.ts';
+import { handleUpdates, ownerOf, reportText } from './bot.ts';
+import { loadState, log, saveState } from './store.ts';
+import { hoursSince, localDay, localParts } from './time.ts';
+
+export interface RunDeps {
+  config: Config;
+  env: Env;
+  dataPath: string;
+  fetcher?: FetchLike;
+  now?: () => Date;
+  random?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+const health = (ok: boolean, msg: string, now: Date) => ({ ok, msg, at: now.toISOString() });
+
+export async function runOnce(deps: RunDeps): Promise<State> {
+  const { config, env, dataPath } = deps;
+  const fetcher = deps.fetcher ?? fetch;
+  const nowFn = deps.now ?? (() => new Date());
+  const random = deps.random ?? Math.random;
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const now = nowFn();
+
+  if (!env.dashboardPassword) {
+    throw new Error('Falta o segredo DASHBOARD_PASSWORD. Cadastre em Settings > Secrets and variables > Actions.');
+  }
+  const state = await loadState(dataPath, env.dashboardPassword, now, env.demo);
+  state.demo = env.demo;
+  state.nicheNames = Object.fromEntries(config.nichos.map((n) => [n.id, n.nome]));
+
+  const shopee = env.shopeeAppId && env.shopeeSecret ? new ShopeeClient(env.shopeeAppId, env.shopeeSecret, fetcher, () => nowFn().getTime(), sleep) : null;
+  const tg = env.telegramToken ? new TelegramClient(env.telegramToken, fetcher) : null;
+
+  // 1) Telegram: identidade do bot e comandos recebidos
+  if (tg) {
+    try {
+      const me = await tg.getMe();
+      state.telegram.botUsername = me.username;
+      const updates = await tg.getUpdates(state.telegram.offset);
+      await handleUpdates(updates, state, config, env, tg, now);
+      state.health.telegram = health(true, state.telegram.channelId ? `Conectado a ${state.telegram.channelTitle}` : 'Bot ok — falta adicioná-lo como administrador de um canal', now);
+    } catch (e) {
+      state.health.telegram = health(false, (e as Error).message, now);
+      log(state, 'erro', (e as Error).message, now);
+    }
+  } else {
+    state.health.telegram = health(false, 'Falta o segredo TELEGRAM_BOT_TOKEN', now);
+  }
+
+  // 2) Catálogo Shopee
+  if (shopee) {
+    if (hoursSince(state.catalog.updatedAt, now) >= config.catalogo.atualizarACadaHoras || state.catalog.products.length === 0) {
+      const r = await refreshCatalog(shopee, config, now, sleep);
+      if (r.products.length > 0 || r.errors.length === 0) {
+        state.catalog = { updatedAt: now.toISOString(), products: r.products };
+      }
+      const msg = `Catálogo: ${r.products.length} produtos aprovados de ${r.found} encontrados em ${r.queries} buscas`;
+      if (r.errors.length === r.queries) {
+        state.health.shopee = health(false, r.errors[0] ?? 'Falha ao consultar a Shopee', now);
+        log(state, 'erro', `Shopee: ${r.errors[0]}`, now);
+      } else {
+        state.health.shopee = health(true, msg, now);
+        log(state, r.errors.length ? 'aviso' : 'info', r.errors.length ? `${msg} (${r.errors.length} buscas falharam)` : msg, now);
+      }
+    }
+  } else {
+    state.health.shopee = health(false, 'Faltam os segredos SHOPEE_APP_ID e SHOPEE_SECRET', now);
+  }
+
+  // 3) Relatórios de comissão
+  if (shopee && hoursSince(state.reports.updatedAt, now) >= config.relatorios.atualizarACadaHoras) {
+    try {
+      const days = await fetchReport(shopee, now, config.relatorios.diasParaTras, config.fusoHorario);
+      state.reports.days = { ...state.reports.days, ...days };
+      state.reports.updatedAt = now.toISOString();
+      state.health.reports = health(true, `Relatório atualizado (${Object.keys(days).length} dias com vendas)`, now);
+    } catch (e) {
+      state.health.reports = health(false, (e as Error).message, now);
+      log(state, 'aviso', `Relatório: ${(e as Error).message}`, now);
+    }
+  }
+
+  // 4) Postagem
+  if (tg) {
+    const decision = shouldPost(state, config, now);
+    if (decision.post) {
+      const candidates = pickCandidates(state, config, now, decision.slots);
+      if (candidates.length === 0) {
+        log(state, 'aviso', 'Nada para postar: catálogo vazio ou todos os produtos já postados recentemente', now);
+      }
+      let posted = 0;
+      for (const c of candidates) {
+        const rec = c.kind === 'ml' ? await postML(c.item, state, config, tg, fetcher, now) : await postShopee(c.product, state, config, env, shopee, tg, fetcher, now, random);
+        if (!rec) continue; // produto descartado na revalidação
+        state.posts.push(rec);
+        if (rec.ok) {
+          posted++;
+          state.consecutiveFailures = 0;
+          registerPost(state, config, now, random);
+        } else {
+          state.consecutiveFailures++;
+          log(state, 'erro', `Falha ao postar "${rec.name}": ${rec.error}`, now);
+          if (state.consecutiveFailures >= config.disparo.pausarAposFalhasSeguidas) {
+            state.paused = { telegram: true, reason: `${state.consecutiveFailures} falhas seguidas` };
+            log(state, 'erro', 'Postagem pausada automaticamente por falhas seguidas', now);
+            const owner = ownerOf(state, env);
+            if (owner) await tg.sendMessage(owner, `⚠️ Pausei a postagem depois de ${state.consecutiveFailures} falhas seguidas.\nÚltimo erro: ${escapeHtml(rec.error ?? '')}\n\nMande /retomar quando quiser tentar de novo.`).catch(() => {});
+            break;
+          }
+        }
+      }
+      if (posted) log(state, 'info', `${posted} post(s) publicado(s)`, now);
+    }
+  }
+
+  // 5) Resumo diário para você
+  const owner = ownerOf(state, env);
+  const today = localDay(now, config.fusoHorario);
+  if (tg && owner && localParts(now, config.fusoHorario).hour >= config.relatorios.horaDoResumoDiario && state.reports.lastSummaryDay !== today) {
+    const postsToday = state.posts.filter((p) => p.ok && localDay(new Date(p.at), config.fusoHorario) === today).length;
+    await tg
+      .sendMessage(owner, `🌙 <b>Resumo do dia</b>\n\nPosts publicados hoje: ${postsToday}\n\n${reportText(state, config, now)}`)
+      .then(() => {
+        state.reports.lastSummaryDay = today;
+      })
+      .catch((e) => log(state, 'aviso', `Resumo diário: ${(e as Error).message}`, now));
+  }
+
+  state.lastRunAt = now.toISOString();
+  await saveState(dataPath, state, env.dashboardPassword);
+  return state;
+}
+
+async function revalidate(p: Product, config: Config, shopee: ShopeeClient | null, now: Date): Promise<Product | null> {
+  if (!shopee) return p;
+  try {
+    const nodes = await shopee.productOffers({ itemId: p.itemId, limit: 1 });
+    const fresh = nodes[0] ? normalizeOffer(nodes[0], p.niche, now.toISOString()) : null;
+    if (!fresh) return null; // saiu da Shopee ou do programa
+    if (!passesFilters(fresh, config.filtros)) return null;
+    fresh.index = scoreProduct(fresh, config.pesosDoIndice);
+    return fresh;
+  } catch {
+    return p; // falha temporária: segue com os dados de até poucas horas atrás
+  }
+}
+
+async function postShopee(
+  product: Product,
+  state: State,
+  config: Config,
+  env: Env,
+  shopee: ShopeeClient | null,
+  tg: TelegramClient,
+  fetcher: FetchLike,
+  now: Date,
+  random: () => number,
+): Promise<PostRecord | null> {
+  const p = await revalidate(product, config, shopee, now);
+  if (!p) {
+    state.catalog.products = state.catalog.products.filter((x) => x.id !== product.id);
+    log(state, 'info', `Descartado na revalidação (preço, estoque ou filtros mudaram): ${product.name}`, now);
+    return null;
+  }
+  const postId = `p${now.getTime().toString(36)}${state.posts.length}`;
+  const base: PostRecord = { id: postId, at: now.toISOString(), channel: 'telegram', marketplace: 'shopee', productId: p.id, name: p.name, price: p.price, link: '', niche: p.niche, index: p.index, ok: false };
+  try {
+    let link: string;
+    try {
+      link = shopee ? await shopee.shortLink(p.productLink, [APP_TAG, 'tg', p.niche, postId]) : p.offerLink ?? p.productLink;
+    } catch (e) {
+      if (!p.offerLink) throw e;
+      link = p.offerLink;
+      log(state, 'aviso', `Link curto falhou, usando o link de oferta da Shopee: ${(e as Error).message}`, now);
+    }
+    base.link = link;
+    const hook = await aiHook(env.anthropicKey, p.name, pickHook(p.niche, Math.floor(random() * 1000)), fetcher);
+    const caption = buildCaption({ hook, name: p.name, price: p.price, discount: p.discount, rating: p.rating, sales: p.sales, marketplace: 'shopee', link });
+    const photo = await buildPhoto(config, { name: p.name, price: p.price, discount: p.discount, rating: p.rating, sales: p.sales, marketplace: 'shopee', image: p.image }, fetcher);
+    if (photo) {
+      await tg.sendOffer(state.telegram.channelId!, caption, link, 'Ver na Shopee', photo).catch((e) => {
+        // se o envio da arte falhar, tenta a foto original por URL
+        if (!p.image) throw e;
+        return tg.sendOffer(state.telegram.channelId!, caption, link, 'Ver na Shopee', p.image);
+      });
+    } else if (p.image) {
+      await tg.sendOffer(state.telegram.channelId!, caption, link, 'Ver na Shopee', p.image);
+    } else {
+      await tg.sendText(state.telegram.channelId!, caption, link, 'Ver na Shopee');
+    }
+    return { ...base, ok: true };
+  } catch (e) {
+    return { ...base, ok: false, error: (e as Error).message };
+  }
+}
+
+async function postML(item: MLItem, state: State, config: Config, tg: TelegramClient, fetcher: FetchLike, now: Date): Promise<PostRecord> {
+  const info = await enrichML(item.link, fetcher);
+  item.title = item.title ?? info.title;
+  item.price = item.price ?? info.price;
+  item.image = item.image ?? info.image;
+  const name = item.title ?? 'Oferta no Mercado Livre';
+  const base: PostRecord = { id: item.id, at: now.toISOString(), channel: 'telegram', marketplace: 'mercadolivre', productId: `ml:${item.id}`, name, price: item.price, link: item.link, niche: 'ml', index: null, ok: false };
+  try {
+    const caption = buildCaption({ hook: 'Achado no Mercado Livre', name, price: item.price, marketplace: 'mercadolivre', link: item.link });
+    const photo = await buildPhoto(config, { name, price: item.price, marketplace: 'mercadolivre', image: item.image }, fetcher);
+    if (photo || item.image) await tg.sendOffer(state.telegram.channelId!, caption, item.link, 'Ver no Mercado Livre', photo ?? item.image!);
+    else await tg.sendText(state.telegram.channelId!, caption, item.link, 'Ver no Mercado Livre');
+    item.status = 'postado';
+    return { ...base, ok: true };
+  } catch (e) {
+    item.status = 'falhou';
+    item.note = (e as Error).message;
+    return { ...base, ok: false, error: (e as Error).message };
+  }
+}
+
+async function buildPhoto(
+  config: Config,
+  i: { name: string; price: number | null; discount?: number; rating?: number | null; sales?: number; marketplace: 'shopee' | 'mercadolivre'; image: string | null },
+  fetcher: FetchLike,
+): Promise<Buffer | null> {
+  try {
+    const img = await downloadImage(i.image, fetcher);
+    if (!img) return null; // sem foto real, não monta arte com caixa vazia
+    return await renderCard({ brand: config.marca, brandColor: config.corDaMarca, ...i, image: img });
+  } catch {
+    return null;
+  }
+}
+
+// Execução direta: `tsx src/run.ts`
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  const env = loadEnv();
+  const config = loadConfig();
+  const dataPath = resolve(process.env.ACHA_DATA_PATH ?? (env.demo ? 'publish-demo/data.enc.json' : 'publish/data.enc.json'));
+  const run = async () => {
+    let fetcher: FetchLike | undefined;
+    if (env.demo) {
+      const { createDemoFetch } = await import('./demo.ts');
+      fetcher = createDemoFetch();
+      env.shopeeAppId = 'demo';
+      env.shopeeSecret = 'demo';
+      env.telegramToken = 'demo';
+    }
+    const state = await runOnce({ config, env, dataPath, fetcher, sleep: env.demo ? async () => {} : undefined });
+    console.log(`Rodada concluída. Catálogo: ${state.catalog.products.length} · posts registrados: ${state.posts.length}`);
+  };
+  run().catch((e) => {
+    console.error(`✖ ${(e as Error).message}`);
+    process.exit(1);
+  });
+}

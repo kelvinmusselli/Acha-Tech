@@ -1,0 +1,26 @@
+{
+  "name": "acha-tech",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Acha Tech — automação 24h de afiliado Shopee e Mercado Livre, com postagem no Telegram e painel web.",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "tsx src/run.ts",
+    "demo": "ACHA_DEMO=1 DASHBOARD_PASSWORD=demo tsx src/run.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "preview": "node scripts/preview.mjs"
+  },
+  "dependencies": {
+    "sharp": "^0.34.5"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.0"
+  }
+}

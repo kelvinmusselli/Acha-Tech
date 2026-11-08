@@ -1,0 +1,128 @@
+import { describe, expect, it } from 'vitest';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { runOnce } from '../src/run.ts';
+import { createDemoFetch, type DemoLog } from '../src/demo.ts';
+import { loadConfig } from '../src/config.ts';
+import { open } from '../src/crypto.ts';
+import type { Env, State } from '../src/types.ts';
+import { localDay } from '../src/time.ts';
+
+const config = loadConfig();
+const env: Env = { shopeeAppId: 'demo', shopeeSecret: 'demo', telegramToken: 'demo', telegramOwnerId: null, dashboardPassword: 'teste', anthropicKey: null, demo: true };
+
+describe('Um dia inteiro do robô (simulado)', () => {
+  it('conecta, monta catálogo, posta dentro das regras e salva tudo criptografado', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'acha-'));
+    const dataPath = join(dir, 'data.enc.json');
+    const log: DemoLog = { telegram: [] };
+    const fetcher = createDemoFetch(log);
+    let seed = 1;
+    const random = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+
+    let state: State | null = null;
+    // de 06:00 às 23:45 (Brasília), uma rodada a cada 15 min, como no GitHub Actions
+    const start = new Date('2026-11-08T09:00:00Z').getTime();
+    for (let t = start; t <= start + 17.75 * 3600_000; t += 15 * 60_000) {
+      state = await runOnce({ config, env, dataPath, fetcher, now: () => new Date(t), random, sleep: async () => {} });
+    }
+    const s = state!;
+
+    // conexão automática pelo Telegram
+    expect(s.telegram.ownerId).toBe(111);
+    expect(s.telegram.channelId).toBe(-100123);
+
+    // catálogo filtrado e ordenado
+    expect(s.catalog.products.length).toBeGreaterThan(10);
+    for (const p of s.catalog.products) {
+      expect(p.rating!).toBeGreaterThanOrEqual(config.filtros.notaMinima);
+      expect(p.price!).toBeGreaterThanOrEqual(config.filtros.precoMinimo);
+      expect(p.price!).toBeLessThanOrEqual(config.filtros.precoMaximo);
+    }
+
+    // posts: dentro da janela, sem passar do teto, sem repetir, intervalo mínimo respeitado
+    const ok = s.posts.filter((p) => p.ok);
+    expect(ok.length).toBeGreaterThan(5);
+    expect(ok.length).toBeLessThanOrEqual(config.disparo.tetoDiarioPorCanal);
+    expect(s.posts.every((p) => p.ok)).toBe(true);
+    const ids = ok.map((p) => p.productId);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const p of ok) {
+      const h = Number(new Intl.DateTimeFormat('en-US', { timeZone: 'America/Sao_Paulo', hour: 'numeric', hourCycle: 'h23' }).format(new Date(p.at)));
+      expect(h).toBeGreaterThanOrEqual(9);
+      expect(h).toBeLessThan(22);
+    }
+    for (let i = 1; i < ok.length; i++) {
+      const gap = (new Date(ok[i].at).getTime() - new Date(ok[i - 1].at).getTime()) / 60000;
+      expect(gap).toBeGreaterThanOrEqual(config.disparo.intervaloMinMinutos);
+    }
+    // o link do Mercado Livre mandado pelo bot sai primeiro
+    expect(ok[0].marketplace).toBe('mercadolivre');
+    expect(s.mlQueue[0].status).toBe('postado');
+    // links da Shopee com rastreio do app
+    expect(ok.filter((p) => p.marketplace === 'shopee').every((p) => p.link.startsWith('https://s.shopee.com.br/'))).toBe(true);
+
+    // o que foi enviado ao Telegram: fotos com legenda e botão
+    const photos = log.telegram.filter((c) => c.method === 'sendPhoto');
+    expect(photos.length).toBe(ok.length);
+    const first = photos[0].body as Record<string, string>;
+    expect(first.chat_id).toBe('-100123');
+    expect(first.caption).toContain('#publi');
+    expect(first.photo).toBe('[arquivo]'); // arte gerada, não só a URL
+
+    // resumo diário enviado uma única vez
+    const summaries = log.telegram.filter((c) => c.method === 'sendMessage' && String((c.body as { text: string }).text).includes('Resumo do dia'));
+    expect(summaries).toHaveLength(1);
+    expect(s.reports.lastSummaryDay).toBe(localDay(new Date(start), 'America/Sao_Paulo'));
+
+    // relatório agregado
+    expect(Object.keys(s.reports.days).length).toBeGreaterThan(5);
+
+    // arquivo salvo só abre com a senha
+    const sealed = JSON.parse(readFileSync(dataPath, 'utf8'));
+    expect(JSON.stringify(sealed)).not.toContain('Ventilador');
+    const reopened = await open<State>(sealed, 'teste');
+    expect(reopened.posts.length).toBe(s.posts.length);
+  }, 120_000);
+
+  it('sem credenciais, roda sem quebrar e mostra o que falta', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'acha-'));
+    const s = await runOnce({
+      config,
+      env: { ...env, shopeeAppId: null, shopeeSecret: null, telegramToken: null, demo: false },
+      dataPath: join(dir, 'data.enc.json'),
+      fetcher: async () => new Response('nada', { status: 500 }),
+    });
+    expect(s.health.shopee?.ok).toBe(false);
+    expect(s.health.shopee?.msg).toContain('SHOPEE_APP_ID');
+    expect(s.health.telegram?.msg).toContain('TELEGRAM_BOT_TOKEN');
+    expect(s.posts).toHaveLength(0);
+  });
+
+  it('pausa sozinho depois de falhas seguidas e avisa você', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'acha-'));
+    const dataPath = join(dir, 'data.enc.json');
+    const log: DemoLog = { telegram: [] };
+    const demo = createDemoFetch(log);
+    const failing: typeof demo = async (url, init) => {
+      if (String(url).endsWith('/sendPhoto') || String(url).endsWith('/sendMessage')) {
+        const isOwnerMsg = String(url).endsWith('/sendMessage') && !String(init?.body).includes('-100123');
+        if (!isOwnerMsg) return new Response(JSON.stringify({ ok: false, description: 'Forbidden: bot is not a member' }), { status: 403 });
+      }
+      return demo(url, init);
+    };
+    const cfg = structuredClone(config);
+    cfg.disparo.intervaloMinMinutos = 1;
+    cfg.disparo.intervaloMaxMinutos = 1;
+    let s: State | null = null;
+    const start = new Date('2026-11-08T15:00:00Z').getTime();
+    for (let i = 0; i < 6; i++) {
+      s = await runOnce({ config: cfg, env, dataPath, fetcher: failing, now: () => new Date(start + i * 15 * 60_000), sleep: async () => {} });
+    }
+    expect(s!.paused.telegram).toBe(true);
+    expect(s!.paused.reason).toContain('falhas');
+    expect(s!.posts.filter((p) => !p.ok).length).toBe(cfg.disparo.pausarAposFalhasSeguidas);
+    expect(log.telegram.some((c) => c.method === 'sendMessage' && String((c.body as { text: string }).text).includes('Pausei'))).toBe(true);
+  }, 60_000);
+});

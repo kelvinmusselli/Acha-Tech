@@ -1,0 +1,70 @@
+{
+  "marca": "Achadinhos Tech",
+  "corDaMarca": "#2563EB",
+  "fusoHorario": "America/Sao_Paulo",
+
+  "disparo": {
+    "janelaInicio": "09:00",
+    "janelaFim": "22:00",
+    "intervaloMinMinutos": 25,
+    "intervaloMaxMinutos": 45,
+    "produtosPorRodada": 1,
+    "tetoDiarioPorCanal": 20,
+    "naoRepetirProdutoPorDias": 5,
+    "pausarAposFalhasSeguidas": 3
+  },
+
+  "filtros": {
+    "notaMinima": 4.6,
+    "precoMinimo": 79,
+    "precoMaximo": 600,
+    "comissaoMinimaPercentual": 3,
+    "vendasMinimas": 50
+  },
+
+  "pesosDoIndice": {
+    "comissao": 30,
+    "vendas": 30,
+    "nota": 20,
+    "desconto": 20
+  },
+
+  "catalogo": {
+    "atualizarACadaHoras": 4,
+    "produtosPorBusca": 40,
+    "maximoPorNicho": 60
+  },
+
+  "relatorios": {
+    "atualizarACadaHoras": 6,
+    "diasParaTras": 30,
+    "horaDoResumoDiario": 22
+  },
+
+  "nichos": [
+    {
+      "id": "clima",
+      "nome": "Conforto térmico",
+      "ativo": true,
+      "palavrasChave": ["ventilador", "climatizador", "umidificador de ar"]
+    },
+    {
+      "id": "audio",
+      "nome": "Áudio",
+      "ativo": true,
+      "palavrasChave": ["fone bluetooth", "caixa de som bluetooth", "fone tws"]
+    },
+    {
+      "id": "casa",
+      "nome": "Casa inteligente",
+      "ativo": true,
+      "palavrasChave": ["lâmpada inteligente", "tomada inteligente wifi", "luminária led", "aspirador de pó"]
+    },
+    {
+      "id": "upgrade",
+      "nome": "Upgrade acessível",
+      "ativo": true,
+      "palavrasChave": ["ssd 1tb", "memória ram", "carregador turbo", "suporte para celular"]
+    }
+  ]
+}

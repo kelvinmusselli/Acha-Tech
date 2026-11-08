@@ -1,0 +1,117 @@
+import type { Config, Niche, Product } from './types.ts';
+import type { RawOffer, ShopeeClient } from './shopee.ts';
+
+const num = (v: unknown): number | null => {
+  if (v === null || v === undefined || v === '') return null;
+  const n = typeof v === 'number' ? v : Number(String(v).replace(',', '.'));
+  return Number.isFinite(n) ? n : null;
+};
+
+/** Converte uma oferta crua da API em Product. Nada é inventado: campo ausente vira null/0. */
+export function normalizeOffer(o: RawOffer, niche: string, nowIso: string): Product | null {
+  const itemId = o.itemId !== undefined && o.itemId !== null ? String(o.itemId) : null;
+  const name = (o.productName ?? '').trim();
+  const link = o.productLink ?? o.offerLink ?? null;
+  if (!itemId || !name || !link) return null;
+  const price = num(o.priceMin);
+  let rate = num(o.commissionRate) ?? 0;
+  if (rate > 1) rate = rate / 100; // aceita "12" ou "0.12"
+  let discount = num(o.priceDiscountRate) ?? 0;
+  if (discount > 0 && discount <= 1) discount = discount * 100;
+  const commission = num(o.commission);
+  return {
+    id: `shopee:${itemId}`,
+    marketplace: 'shopee',
+    itemId,
+    name,
+    price,
+    priceMax: num(o.priceMax),
+    discount: Math.max(0, Math.min(100, Math.round(discount))),
+    sales: Math.max(0, Math.round(num(o.sales) ?? 0)),
+    rating: num(o.ratingStar),
+    commissionRate: Math.max(0, rate),
+    commissionValue: commission ?? (price !== null ? Math.round(price * rate * 100) / 100 : null),
+    image: o.imageUrl ?? null,
+    productLink: o.productLink ?? link,
+    offerLink: o.offerLink ?? null,
+    shop: o.shopName ?? null,
+    niche,
+    index: 0,
+    seenAt: nowIso,
+  };
+}
+
+/** Índice de 0 a 100: comissão, vendas, nota e desconto, com pesos configuráveis. */
+export function scoreProduct(p: Product, weights: Config['pesosDoIndice']): number {
+  const c = Math.min(p.commissionRate / 0.15, 1); // 15%+ = nota máxima
+  const s = Math.min(Math.log10(p.sales + 1) / 4, 1); // 10 mil vendas = nota máxima
+  const r = p.rating === null ? 0 : Math.max(0, Math.min((p.rating - 4) / 1, 1));
+  const d = Math.min(p.discount / 60, 1); // 60%+ = nota máxima
+  const total = weights.comissao + weights.vendas + weights.nota + weights.desconto;
+  if (total <= 0) return 0;
+  const v = (weights.comissao * c + weights.vendas * s + weights.nota * r + weights.desconto * d) / total;
+  return Math.round(v * 100);
+}
+
+export function passesFilters(p: Product, f: Config['filtros']): boolean {
+  if (p.price === null) return false;
+  if (p.price < f.precoMinimo || p.price > f.precoMaximo) return false;
+  if (p.rating !== null && p.rating < f.notaMinima) return false;
+  if (p.rating === null) return false;
+  if (p.commissionRate * 100 < f.comissaoMinimaPercentual) return false;
+  if (p.sales < f.vendasMinimas) return false;
+  return true;
+}
+
+export interface RefreshResult {
+  products: Product[];
+  queries: number;
+  errors: string[];
+  found: number;
+}
+
+/** Busca produtos por nicho (mais vendidos + maior comissão), filtra, pontua e mantém os melhores. */
+export async function refreshCatalog(
+  client: ShopeeClient,
+  config: Config,
+  now: Date,
+  sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
+): Promise<RefreshResult> {
+  const nowIso = now.toISOString();
+  const byId = new Map<string, Product>();
+  const errors: string[] = [];
+  let queries = 0;
+  let found = 0;
+  const niches = config.nichos.filter((n: Niche) => n.ativo);
+  for (const niche of niches) {
+    for (const keyword of niche.palavrasChave) {
+      for (const sortType of [2, 5]) {
+        queries++;
+        try {
+          const offers = await client.productOffers({ keyword, sortType, limit: config.catalogo.produtosPorBusca });
+          found += offers.length;
+          for (const o of offers) {
+            const p = normalizeOffer(o, niche.id, nowIso);
+            if (!p || !passesFilters(p, config.filtros)) continue;
+            p.index = scoreProduct(p, config.pesosDoIndice);
+            const prev = byId.get(p.id);
+            if (!prev || prev.index < p.index) byId.set(p.id, p);
+          }
+        } catch (e) {
+          errors.push(`"${keyword}": ${(e as Error).message}`);
+        }
+        await sleep(350);
+      }
+    }
+  }
+  const products: Product[] = [];
+  for (const niche of niches) {
+    const list = [...byId.values()]
+      .filter((p) => p.niche === niche.id)
+      .sort((a, b) => b.index - a.index)
+      .slice(0, config.catalogo.maximoPorNicho);
+    products.push(...list);
+  }
+  products.sort((a, b) => b.index - a.index);
+  return { products, queries, errors, found };
+}
