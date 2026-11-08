@@ -1,7 +1,7 @@
 {
   "name": "Acha Tech",
   "short_name": "Acha Tech",
-  "description": "Painel do robô de afiliado Shopee e Mercado Livre",
+  "description": "Painel do robô de afiliado Shopee",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

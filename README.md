@@ -7,7 +7,7 @@ Robô de afiliado que trabalha sozinho, 24 horas por dia, de graça, no GitHub:
 3. Gera o **link de afiliado** da sua conta, com marcação para saber quais vendas vieram do robô.
 4. Monta a **arte** (foto real do produto, preço, desconto) e a **legenda**.
 5. **Posta no seu canal do Telegram**, dentro da janela de horário, com intervalo sorteado e limite diário.
-6. Aceita links do **Mercado Livre** que você manda para o bot (`/ml LINK`) e posta com prioridade.
+6. Enquanto a Open API não é liberada, funciona em **modo manual**: você cola links de afiliado da Shopee no bot e ele cuida do resto.
 7. Lê o **relatório de comissões** da Shopee e mostra tudo num **painel** que abre no celular e no computador.
 
 Você só acompanha pelo painel e pelo resumo que o bot manda toda noite.
@@ -38,7 +38,7 @@ O código é público, mas os seus números não: sem a senha do painel, o arqui
 ### 2. Shopee (no computador ou celular)
 1. Entre no portal de afiliados: `affiliate.shopee.com.br`.
 2. Procure **Open API** e peça acesso. A Shopee libera um **AppID** e um **Secret** (pode levar até 2 semanas).
-3. Enquanto não chega, o robô já funciona para o Mercado Livre e o painel mostra "Shopee: aguardando".
+3. Enquanto não chega, o robô funciona em **modo manual**: copie o link de afiliado de um produto (app da Shopee → Compartilhar, ou portal → link personalizado) e cole no bot. Pode mandar vários de uma vez, um por linha, e opcionalmente `LINK | nome | 129,90`. O link é postado exatamente como você mandou, para a comissão cair na sua conta.
 
 ### 3. Segredos no GitHub
 No repositório `acha-tech`: **Settings → Secrets and variables → Actions → New repository secret**. Crie:
@@ -73,12 +73,13 @@ No repositório `acha-tech`: **Settings → Secrets and variables → Actions �
 | `/relatorio` | Comissões de ontem, 7 e 30 dias |
 | `/pausar` · `/retomar` | Para e volta a postar |
 | `/agora` | Posta na próxima rodada, sem esperar o intervalo |
-| `/ml LINK` | Agenda um link de afiliado do Mercado Livre (opcional: `/ml LINK \| nome \| 129,90`) |
-| `/fila` | Mostra os links do Mercado Livre na fila |
+| *(colar links)* | Agenda links de afiliado da Shopee, um por linha (opcional: `LINK \| nome \| 129,90`) |
+| `/fila` | Mostra seus links que ainda vão sair |
+| `/limpar` | Esvazia a fila |
 
 O robô lê os comandos a cada rodada, então a resposta chega em até ~15 minutos.
 
-**Mercado Livre:** ele não tem API pública para gerar link de afiliado. Gere o link no portal (**Ferramentas › Gerador de link**) e mande para o bot com `/ml`. O robô busca foto e preço na página e posta antes dos produtos da Shopee.
+**Modo manual × automático:** sem a Open API, o robô não consegue descobrir produtos nem gerar links sozinho — por isso você escolhe os produtos e cola os links. Ele tenta ler nome e foto da página da Shopee; se não conseguir o preço, o post diz "confira o preço no link" (nunca inventa). Quando a Shopee liberar a Open API, cadastre `SHOPEE_APP_ID` e `SHOPEE_SECRET` e ele passa a achar, pontuar e postar produtos sozinho, além de mostrar as comissões no painel.
 
 ---
 
@@ -98,7 +99,7 @@ Salve o arquivo e a próxima rodada já usa os novos valores. Se algo estiver in
 
 ## Regras que o robô segue
 
-- Usa **só dados reais** da Shopee ou da página do Mercado Livre — nunca inventa especificação, preço ou avaliação.
+- Usa **só dados reais** da Shopee ou que você informou — nunca inventa especificação, preço ou avaliação.
 - **Confere o preço** na Shopee segundos antes de postar; se mudou ou saiu dos filtros, pula o produto.
 - Marca todo post com **#publi · link de afiliado**.
 - Limite diário e intervalo sorteado para não virar spam; **pausa sozinho** depois de 3 falhas seguidas e te avisa.

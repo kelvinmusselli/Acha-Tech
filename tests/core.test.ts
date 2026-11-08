@@ -5,7 +5,7 @@ import { normalizeOffer, passesFilters, scoreProduct } from '../src/catalog.ts';
 import { inWindow, localDay } from '../src/time.ts';
 import { open, seal } from '../src/crypto.ts';
 import { buildCaption } from '../src/copy.ts';
-import { parseMLCommand, isMercadoLivreUrl } from '../src/mercadolivre.ts';
+import { parseLinks, isShopeeUrl, nameFromShopeeUrl, parsePrice } from '../src/shopeelink.ts';
 import { aggregate } from '../src/reports.ts';
 import { shouldPost, pickCandidates, registerPost } from '../src/scheduler.ts';
 import { emptyState } from '../src/store.ts';
@@ -147,7 +147,7 @@ describe('Criptografia', () => {
 
 describe('Legenda', () => {
   it('usa só dados reais, escapa HTML e marca como publicidade', () => {
-    const c = buildCaption({ hook: 'Achado', name: 'Fone <b>TWS</b> & case', price: 89.9, discount: 30, rating: 4.8, sales: 2300, marketplace: 'shopee', link: 'https://s.shopee.com.br/x' });
+    const c = buildCaption({ hook: 'Achado', name: 'Fone <b>TWS</b> & case', price: 89.9, discount: 30, rating: 4.8, sales: 2300, link: 'https://s.shopee.com.br/x' });
     expect(c).toContain('Fone &lt;b&gt;TWS&lt;/b&gt; &amp; case');
     expect(c).toContain('R$ 89,90');
     expect(c).toContain('(-30%)');
@@ -156,25 +156,37 @@ describe('Legenda', () => {
     expect(c.length).toBeLessThanOrEqual(1024);
   });
   it('sem preço conhecido, não inventa valor', () => {
-    const c = buildCaption({ hook: 'x', name: 'y', price: null, marketplace: 'mercadolivre', link: 'https://mercadolivre.com/sec/1' });
+    const c = buildCaption({ hook: 'x', name: 'y', price: null, link: 'https://s.shopee.com.br/1' });
     expect(c).toContain('Confira o preço atualizado no link');
     expect(c).not.toMatch(/R\$/);
   });
 });
 
-describe('Mercado Livre', () => {
-  it('reconhece links do Mercado Livre', () => {
-    expect(isMercadoLivreUrl('https://mercadolivre.com/sec/abc')).toBe(true);
-    expect(isMercadoLivreUrl('https://www.mercadolivre.com.br/social/x')).toBe(true);
-    expect(isMercadoLivreUrl('https://meli.la/abc')).toBe(true);
-    expect(isMercadoLivreUrl('https://shopee.com.br/x')).toBe(false);
-    expect(isMercadoLivreUrl('https://mercadolivre.com.br.golpe.com/x')).toBe(false);
+describe('Links manuais da Shopee', () => {
+  it('reconhece links da Shopee e recusa imitações', () => {
+    expect(isShopeeUrl('https://s.shopee.com.br/abc')).toBe(true);
+    expect(isShopeeUrl('https://shopee.com.br/Fone-i.1.2')).toBe(true);
+    expect(isShopeeUrl('https://shope.ee/abc')).toBe(true);
+    expect(isShopeeUrl('https://shopee.com.br.golpe.com/x')).toBe(false);
+    expect(isShopeeUrl('http://s.shopee.com.br/abc')).toBe(false);
+    expect(isShopeeUrl('https://mercadolivre.com/sec/1')).toBe(false);
   });
-  it('lê /ml com nome e preço opcionais', () => {
-    expect(parseMLCommand('/ml https://mercadolivre.com/sec/abc | Ventilador | 1.299,90')).toEqual({ link: 'https://mercadolivre.com/sec/abc', title: 'Ventilador', price: 1299.9 });
-    expect(parseMLCommand('/ml https://mercadolivre.com/sec/abc')).toEqual({ link: 'https://mercadolivre.com/sec/abc', title: null, price: null });
-    expect('error' in parseMLCommand('/ml')).toBe(true);
-    expect('error' in parseMLCommand('/ml https://evil.com/x')).toBe(true);
+  it('lê vários links, com nome e preço opcionais', () => {
+    const r = parseLinks('/add https://s.shopee.com.br/a | Ventilador | 1.299,90\nhttps://s.shopee.com.br/b\nhttps://golpe.com/x\ntexto solto');
+    expect(r.items).toEqual([
+      { link: 'https://s.shopee.com.br/a', title: 'Ventilador', price: 1299.9 },
+      { link: 'https://s.shopee.com.br/b', title: null, price: null },
+    ]);
+    expect(r.invalid).toEqual(['https://golpe.com/x']);
+  });
+  it('tira o nome do produto do endereço da Shopee', () => {
+    expect(nameFromShopeeUrl('https://shopee.com.br/Fone-Bluetooth-TWS-com-Case-i.123.456?x=1')).toBe('Fone Bluetooth TWS com Case');
+    expect(nameFromShopeeUrl('https://shopee.com.br/')).toBeNull();
+  });
+  it('entende preço em formato brasileiro', () => {
+    expect(parsePrice('R$ 89,90')).toBe(89.9);
+    expect(parsePrice('1.299,90')).toBe(1299.9);
+    expect(parsePrice('abc')).toBeNull();
   });
 });
 
@@ -228,7 +240,7 @@ describe('Agendador', () => {
     expect(mins).toBeLessThanOrEqual(config.disparo.intervaloMaxMinutos);
   });
 
-  it('prioriza Mercado Livre, alterna nichos e não repete produto recente', () => {
+  it('prioriza seus links, alterna nichos e não repete produto recente', () => {
     const s = ready();
     const now = at('2026-11-08T15:00:00Z');
     s.catalog.products = [
@@ -237,9 +249,9 @@ describe('Agendador', () => {
       product({ id: 'shopee:c', niche: 'casa', index: 60 }),
     ];
     s.posts = [{ id: 'x', at: at('2026-11-08T14:00:00Z').toISOString(), channel: 'telegram', marketplace: 'shopee', productId: 'shopee:a', name: 'a', price: 1, link: '', niche: 'audio', index: 90, ok: true }];
-    s.mlQueue = [{ id: 'm1', link: 'https://mercadolivre.com/sec/1', title: null, price: null, image: null, addedAt: now.toISOString(), status: 'pendente' }];
+    s.queue = [{ id: 'm1', link: 'https://s.shopee.com.br/1', title: null, price: null, image: null, addedAt: now.toISOString(), status: 'pendente' }];
     const picks = pickCandidates(s, config, now, 3);
-    expect(picks[0].kind).toBe('ml');
+    expect(picks[0].kind).toBe('manual');
     const ids = picks.filter((p) => p.kind === 'shopee').map((p) => (p as { product: Product }).product.id);
     expect(ids).not.toContain('shopee:a'); // postado há 1 h
     expect(ids[0]).toBe('shopee:c'); // nicho "casa" está há mais tempo sem post

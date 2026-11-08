@@ -1,5 +1,5 @@
 /**
- * Modo demonstração: simula Shopee, Telegram, imagens e Mercado Livre sem chamar nada real.
+ * Modo demonstração: simula Shopee, Telegram e imagens sem chamar nada real.
  * Usado nos testes e para ver o painel funcionando antes de ter as credenciais.
  * Os dados daqui são fictícios e o painel mostra a etiqueta "DEMONSTRAÇÃO".
  */
@@ -136,7 +136,7 @@ export function createDemoFetch(log: DemoLog = { telegram: [] }): FetchLike {
               update_id: 2,
               my_chat_member: { chat: { id: -100123, type: 'channel', title: 'Achadinhos Tech (demonstração)' }, from: { id: 111 }, new_chat_member: { status: 'administrator', user: { id: 999 } } },
             },
-            { update_id: 3, message: { message_id: 2, chat: { id: 111, type: 'private' }, from: { id: 111 }, text: '/ml https://mercadolivre.com/sec/demo123 | Ventilador Turbo Demonstração | 189,90' } },
+            { update_id: 3, message: { message_id: 2, chat: { id: 111, type: 'private' }, from: { id: 111 }, text: 'https://s.shopee.com.br/demoLink1 | Ventilador Turbo Demonstração | 189,90\nhttps://s.shopee.com.br/demoLink2' } },
           ],
         });
       }
@@ -146,11 +146,12 @@ export function createDemoFetch(log: DemoLog = { telegram: [] }): FetchLike {
       const buf = await demoImage(u);
       return new Response(new Uint8Array(buf), { status: 200, headers: { 'content-type': 'image/png' } });
     }
-    if (u.includes('mercadolivre.com')) {
-      return new Response('<html><head><meta property="og:title" content="Ventilador Turbo Demonstração | Mercado Livre"><meta property="og:image" content="https://demo.achatech.local/img/ml.png"></head></html>', {
-        status: 200,
-        headers: { 'content-type': 'text/html' },
-      });
+    if (u.startsWith('https://s.shopee.com.br/demoLink')) {
+      // simula a página do produto para onde o link de afiliado redireciona
+      return new Response(
+        `<html><head><meta property="og:title" content="Luminária LED Recarregável de Mesa | Shopee Brasil"><meta property="og:image" content="${demoImageUri(u)}"></head></html>`,
+        { status: 200, headers: { 'content-type': 'text/html' } },
+      );
     }
     return new Response('not found', { status: 404 });
   };

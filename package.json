@@ -2,7 +2,7 @@
   "name": "acha-tech",
   "version": "1.0.0",
   "private": true,
-  "description": "Acha Tech — automação 24h de afiliado Shopee e Mercado Livre, com postagem no Telegram e painel web.",
+  "description": "Acha Tech — automação 24h de afiliado Shopee, com postagem no Telegram e painel web.",
   "type": "module",
   "engines": {
     "node": ">=22"

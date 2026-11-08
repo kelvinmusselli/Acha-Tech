@@ -57,11 +57,15 @@ describe('Um dia inteiro do robô (simulado)', () => {
       const gap = (new Date(ok[i].at).getTime() - new Date(ok[i - 1].at).getTime()) / 60000;
       expect(gap).toBeGreaterThanOrEqual(config.disparo.intervaloMinMinutos);
     }
-    // o link do Mercado Livre mandado pelo bot sai primeiro
-    expect(ok[0].marketplace).toBe('mercadolivre');
-    expect(s.mlQueue[0].status).toBe('postado');
+    // os links que você mandou ao bot saem primeiro, exatamente como vieram
+    expect(ok[0].link).toBe('https://s.shopee.com.br/demoLink1');
+    expect(ok[1].link).toBe('https://s.shopee.com.br/demoLink2');
+    expect(ok[0].name).toBe('Ventilador Turbo Demonstração'); // nome que você mandou
+    expect(ok[0].price).toBe(189.9);
+    expect(ok[1].name).toBe('Luminária LED Recarregável de Mesa'); // nome lido da página
+    expect(s.queue.every((q) => q.status === 'postado')).toBe(true);
     // links da Shopee com rastreio do app
-    expect(ok.filter((p) => p.marketplace === 'shopee').every((p) => p.link.startsWith('https://s.shopee.com.br/'))).toBe(true);
+    expect(ok.every((p) => p.link.startsWith('https://s.shopee.com.br/'))).toBe(true);
 
     // o que foi enviado ao Telegram: fotos com legenda e botão
     const photos = log.telegram.filter((c) => c.method === 'sendPhoto');
@@ -95,9 +99,28 @@ describe('Um dia inteiro do robô (simulado)', () => {
       fetcher: async () => new Response('nada', { status: 500 }),
     });
     expect(s.health.shopee?.ok).toBe(false);
-    expect(s.health.shopee?.msg).toContain('SHOPEE_APP_ID');
+    expect(s.health.shopee?.msg).toContain('Modo manual');
     expect(s.health.telegram?.msg).toContain('TELEGRAM_BOT_TOKEN');
     expect(s.posts).toHaveLength(0);
+  });
+
+  it('sem a Open API, posta os links que você mandou (modo manual)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'acha-'));
+    const log: DemoLog = { telegram: [] };
+    const s = await runOnce({
+      config,
+      env: { ...env, shopeeAppId: null, shopeeSecret: null },
+      dataPath: join(dir, 'data.enc.json'),
+      fetcher: createDemoFetch(log),
+      now: () => new Date('2026-11-08T15:00:00Z'),
+      sleep: async () => {},
+    });
+    expect(s.catalog.products).toHaveLength(0);
+    expect(s.posts).toHaveLength(1);
+    expect(s.posts[0]).toMatchObject({ ok: true, link: 'https://s.shopee.com.br/demoLink1' });
+    expect(s.queue.filter((q) => q.status === 'pendente')).toHaveLength(1);
+    const reply = log.telegram.find((c) => c.method === 'sendMessage' && String((c.body as { text: string }).text).includes('link(s) na fila'));
+    expect(reply).toBeTruthy();
   });
 
   it('pausa sozinho depois de falhas seguidas e avisa você', async () => {

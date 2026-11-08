@@ -28,7 +28,6 @@ export interface CaptionInput {
   discount?: number;
   rating?: number | null;
   sales?: number;
-  marketplace: 'shopee' | 'mercadolivre';
   link: string;
 }
 
@@ -46,7 +45,7 @@ export function buildCaption(i: CaptionInput): string {
   if (i.rating) social.push(`⭐ ${i.rating.toFixed(1).replace('.', ',')}`);
   if (i.sales && i.sales > 0) social.push(`${compact(i.sales)} vendidos`);
   if (social.length) lines.push(social.join(' · '));
-  lines.push(`🛒 ${i.marketplace === 'shopee' ? 'Shopee' : 'Mercado Livre'}`, '', `👉 ${i.link}`, '', '#publi · link de afiliado');
+  lines.push('🛒 Shopee', '', `👉 ${i.link}`, '', '#publi · link de afiliado');
   return lines.join('\n').slice(0, 1020);
 }
 

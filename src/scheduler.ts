@@ -1,4 +1,4 @@
-import type { Config, MLItem, Product, State } from './types.ts';
+import type { Config, QueueItem, Product, State } from './types.ts';
 import { addMinutes, inWindow, localDay } from './time.ts';
 
 export type Decision = { post: true; slots: number } | { post: false; reason: string };
@@ -34,17 +34,17 @@ export function registerPost(state: State, config: Config, now: Date, random: ()
   state.schedule.nextPostAt = nextInterval(config, now, random).toISOString();
 }
 
-export type Candidate = { kind: 'ml'; item: MLItem } | { kind: 'shopee'; product: Product };
+export type Candidate = { kind: 'manual'; item: QueueItem } | { kind: 'shopee'; product: Product };
 
 /**
- * Escolhe os próximos produtos: primeiro os links do Mercado Livre que você mandou,
- * depois os Shopee de maior índice, alternando nichos e sem repetir produto dentro do prazo.
+ * Escolhe os próximos produtos: primeiro os links que você mandou para o bot,
+ * depois os do catálogo automático (Open API) de maior índice, alternando nichos e sem repetir produto dentro do prazo.
  */
 export function pickCandidates(state: State, config: Config, now: Date, slots: number): Candidate[] {
   const out: Candidate[] = [];
-  for (const item of state.mlQueue) {
+  for (const item of state.queue) {
     if (out.length >= slots) return out;
-    if (item.status === 'pendente') out.push({ kind: 'ml', item });
+    if (item.status === 'pendente') out.push({ kind: 'manual', item });
   }
   const cutoff = now.getTime() - config.disparo.naoRepetirProdutoPorDias * 86_400_000;
   const recent = new Set(state.posts.filter((p) => p.ok && new Date(p.at).getTime() >= cutoff).map((p) => p.productId));

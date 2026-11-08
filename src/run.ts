@@ -1,14 +1,14 @@
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { loadConfig, loadEnv } from './config.ts';
-import type { Config, Env, MLItem, PostRecord, Product, State } from './types.ts';
+import type { Config, Env, QueueItem, PostRecord, Product, State } from './types.ts';
 import { ShopeeClient, type FetchLike } from './shopee.ts';
 import { TelegramClient } from './telegram.ts';
 import { refreshCatalog, normalizeOffer, scoreProduct, passesFilters } from './catalog.ts';
 import { shouldPost, pickCandidates, registerPost } from './scheduler.ts';
 import { aiHook, buildCaption, escapeHtml, pickHook } from './copy.ts';
 import { downloadImage, renderCard } from './card.ts';
-import { enrichML } from './mercadolivre.ts';
+import { enrichShopee } from './shopeelink.ts';
 import { APP_TAG, fetchReport } from './reports.ts';
 import { handleUpdates, ownerOf, reportText } from './bot.ts';
 import { loadState, log, saveState } from './store.ts';
@@ -77,7 +77,7 @@ export async function runOnce(deps: RunDeps): Promise<State> {
       }
     }
   } else {
-    state.health.shopee = health(false, 'Faltam os segredos SHOPEE_APP_ID e SHOPEE_SECRET', now);
+    state.health.shopee = health(false, 'Modo manual: mande seus links de afiliado para o bot. O modo automático liga quando você cadastrar SHOPEE_APP_ID e SHOPEE_SECRET (Open API).', now);
   }
 
   // 3) Relatórios de comissão
@@ -103,7 +103,7 @@ export async function runOnce(deps: RunDeps): Promise<State> {
       }
       let posted = 0;
       for (const c of candidates) {
-        const rec = c.kind === 'ml' ? await postML(c.item, state, config, tg, fetcher, now) : await postShopee(c.product, state, config, env, shopee, tg, fetcher, now, random);
+        const rec = c.kind === 'manual' ? await postManual(c.item, state, config, tg, fetcher, now) : await postShopee(c.product, state, config, env, shopee, tg, fetcher, now, random);
         if (!rec) continue; // produto descartado na revalidação
         state.posts.push(rec);
         if (rec.ok) {
@@ -188,8 +188,8 @@ async function postShopee(
     }
     base.link = link;
     const hook = await aiHook(env.anthropicKey, p.name, pickHook(p.niche, Math.floor(random() * 1000)), fetcher);
-    const caption = buildCaption({ hook, name: p.name, price: p.price, discount: p.discount, rating: p.rating, sales: p.sales, marketplace: 'shopee', link });
-    const photo = await buildPhoto(config, { name: p.name, price: p.price, discount: p.discount, rating: p.rating, sales: p.sales, marketplace: 'shopee', image: p.image }, fetcher);
+    const caption = buildCaption({ hook, name: p.name, price: p.price, discount: p.discount, rating: p.rating, sales: p.sales, link });
+    const photo = await buildPhoto(config, { name: p.name, price: p.price, discount: p.discount, rating: p.rating, sales: p.sales, image: p.image }, fetcher);
     if (photo) {
       await tg.sendOffer(state.telegram.channelId!, caption, link, 'Ver na Shopee', photo).catch((e) => {
         // se o envio da arte falhar, tenta a foto original por URL
@@ -207,18 +207,22 @@ async function postShopee(
   }
 }
 
-async function postML(item: MLItem, state: State, config: Config, tg: TelegramClient, fetcher: FetchLike, now: Date): Promise<PostRecord> {
-  const info = await enrichML(item.link, fetcher);
-  item.title = item.title ?? info.title;
-  item.price = item.price ?? info.price;
-  item.image = item.image ?? info.image;
-  const name = item.title ?? 'Oferta no Mercado Livre';
-  const base: PostRecord = { id: item.id, at: now.toISOString(), channel: 'telegram', marketplace: 'mercadolivre', productId: `ml:${item.id}`, name, price: item.price, link: item.link, niche: 'ml', index: null, ok: false };
+/** Posta um link de afiliado que você mandou para o bot, exatamente como veio. */
+async function postManual(item: QueueItem, state: State, config: Config, tg: TelegramClient, fetcher: FetchLike, now: Date): Promise<PostRecord> {
+  if (!item.title || item.price === null || !item.image) {
+    const info = await enrichShopee(item.link, fetcher);
+    item.title = item.title ?? info.title;
+    item.price = item.price ?? info.price;
+    item.image = item.image ?? info.image;
+  }
+  const name = item.title ?? 'Achado na Shopee';
+  const base: PostRecord = { id: item.id, at: now.toISOString(), channel: 'telegram', marketplace: 'shopee', productId: `manual:${item.link}`, name, price: item.price, link: item.link, niche: 'manual', index: null, ok: false };
   try {
-    const caption = buildCaption({ hook: 'Achado no Mercado Livre', name, price: item.price, marketplace: 'mercadolivre', link: item.link });
-    const photo = await buildPhoto(config, { name, price: item.price, marketplace: 'mercadolivre', image: item.image }, fetcher);
-    if (photo || item.image) await tg.sendOffer(state.telegram.channelId!, caption, item.link, 'Ver no Mercado Livre', photo ?? item.image!);
-    else await tg.sendText(state.telegram.channelId!, caption, item.link, 'Ver no Mercado Livre');
+    const caption = buildCaption({ hook: pickHook('manual', now.getMinutes()), name, price: item.price, link: item.link });
+    const photo = await buildPhoto(config, { name, price: item.price, image: item.image }, fetcher);
+    if (photo) await tg.sendOffer(state.telegram.channelId!, caption, item.link, 'Ver na Shopee', photo);
+    else if (item.image) await tg.sendOffer(state.telegram.channelId!, caption, item.link, 'Ver na Shopee', item.image);
+    else await tg.sendText(state.telegram.channelId!, caption, item.link, 'Ver na Shopee');
     item.status = 'postado';
     return { ...base, ok: true };
   } catch (e) {
@@ -230,7 +234,7 @@ async function postML(item: MLItem, state: State, config: Config, tg: TelegramCl
 
 async function buildPhoto(
   config: Config,
-  i: { name: string; price: number | null; discount?: number; rating?: number | null; sales?: number; marketplace: 'shopee' | 'mercadolivre'; image: string | null },
+  i: { name: string; price: number | null; discount?: number; rating?: number | null; sales?: number; image: string | null },
   fetcher: FetchLike,
 ): Promise<Buffer | null> {
   try {

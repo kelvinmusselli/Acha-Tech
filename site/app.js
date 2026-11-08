@@ -201,10 +201,15 @@ function greeting() {
 // ---------- Status geral ----------
 function robotStatus() {
   const h = state.health || {};
-  if (!h.shopee?.ok && !h.telegram?.ok) return { cls: 'warn', title: 'Aguardando configuração', text: 'Conecte a Shopee e o Telegram na aba Canais.' };
+  if (!h.telegram?.ok) return { cls: 'warn', title: 'Aguardando configuração', text: 'Conecte o Telegram na aba Canais.' };
   if (state.paused?.telegram) return { cls: 'bad', title: 'Postagem pausada', text: state.paused.reason || 'Mande /retomar para o bot.' };
   if (!state.telegram?.channelId) return { cls: 'warn', title: 'Falta conectar o canal', text: 'Adicione o bot como administrador do seu canal no Telegram.' };
-  if (!h.shopee?.ok) return { cls: 'warn', title: 'Robô ativo, Shopee desconectada', text: h.shopee?.msg || 'Confira as credenciais da Shopee.' };
+  const pend = (state.queue || []).filter((m) => m.status === 'pendente').length;
+  if (!h.shopee?.ok) {
+    return pend
+      ? { cls: 'good', title: 'Robô ativo · modo manual', text: `${pend} link(s) seu(s) na fila${state.schedule?.nextPostAt ? ` · próximo por volta de ${hhmm(state.schedule.nextPostAt)}` : ''}` }
+      : { cls: 'warn', title: 'Robô ativo · fila vazia', text: 'Cole links de afiliado da Shopee no bot para ele postar.' };
+  }
   const next = state.schedule?.nextPostAt ? `próximo post por volta de ${hhmm(state.schedule.nextPostAt)}` : 'posta na próxima rodada dentro da janela';
   return { cls: 'good', title: 'Robô ativo', text: next };
 }
@@ -347,7 +352,7 @@ function viewProdutos() {
 
 function nicheLabel(id) {
   if (state?.nicheNames?.[id]) return state.nicheNames[id];
-  const map = { clima: 'Conforto térmico', audio: 'Áudio', casa: 'Casa inteligente', upgrade: 'Upgrade', ml: 'Mercado Livre' };
+  const map = { clima: 'Conforto térmico', audio: 'Áudio', casa: 'Casa inteligente', upgrade: 'Upgrade', manual: 'Seu link' };
   return map[id] || id;
 }
 
@@ -367,7 +372,7 @@ function productCard(p) {
 // ---------- Disparos ----------
 function viewDisparos() {
   const posts = [...(state.posts || [])].reverse().slice(0, 60);
-  const queue = (state.mlQueue || []).filter((m) => m.status === 'pendente');
+  const queue = (state.queue || []).filter((m) => m.status === 'pendente');
   const today = dayKey(new Date());
   const countToday = state.schedule?.day === today ? state.schedule.countToday : 0;
   return `
@@ -376,7 +381,7 @@ function viewDisparos() {
       <div class="card kpi"><div class="label">Próximo post</div><div class="value">${state.paused?.telegram ? 'Pausado' : state.schedule?.nextPostAt ? hhmm(state.schedule.nextPostAt) : 'Já'}</div><div class="sub">horário de Brasília</div></div>
     </div>
     <div class="card">
-      <div class="card-head"><div><h2>Fila do Mercado Livre</h2><p class="muted small">Mande <span class="code">/ml LINK</span> para o bot</p></div></div>
+      <div class="card-head"><div><h2>Seus links na fila</h2><p class="muted small">Cole links de afiliado da Shopee no bot do Telegram</p></div></div>
       ${queue.length ? `<div class="list">${queue.map((m) => `<div class="row"><div class="thumb"></div><div><div class="title">${esc(m.title || m.link)}</div><div class="meta">adicionado ${ago(m.addedAt)}</div></div><span class="badge warn">Na fila</span></div>`).join('')}</div>` : '<p class="muted small" style="margin:0">Nenhum link na fila.</p>'}
     </div>
     <div class="card">
@@ -386,7 +391,7 @@ function viewDisparos() {
           ? `<div class="list">${posts
               .map(
                 (p) => `<div class="row">
-            <span class="badge ${p.marketplace === 'shopee' ? 'brand' : 'warn'}">${p.marketplace === 'shopee' ? 'Shopee' : 'ML'}</span>
+            <span class="badge ${p.niche === 'manual' ? 'warn' : 'brand'}">${p.niche === 'manual' ? 'Seu link' : 'Auto'}</span>
             <div><div class="title">${esc(p.name)}</div><div class="meta">${dateTime(p.at)}${p.price != null ? ` · ${brl(p.price)}` : ''}${p.error ? ` · ${esc(p.error)}` : ''}</div></div>
             <span class="badge ${p.ok ? 'good' : 'bad'}">${p.ok ? 'Postado' : 'Falhou'}</span>
           </div>`,
@@ -410,19 +415,15 @@ function viewCanais() {
   return `
     <div class="channels">
       <div class="card channel">
-        <div class="channel-head"><div class="channel-icon" style="background:#EE4D2D">S</div><div><h2>Shopee Afiliados</h2><p>Busca de produtos, links e comissões</p></div><span style="margin-left:auto">${healthBadge(h.shopee)}</span></div>
+        <div class="channel-head"><div class="channel-icon" style="background:#EE4D2D">S</div><div><h2>Shopee Afiliados</h2><p>${h.shopee?.ok ? 'Modo automático (Open API)' : 'Modo manual'}</p></div><span style="margin-left:auto">${h.shopee?.ok ? '<span class="badge good">Automático</span>' : '<span class="badge warn">Manual</span>'}</span></div>
         <p>${esc(h.shopee?.msg || 'Ainda não verificado.')}</p>
-        ${h.shopee?.ok ? '' : `<ol class="steps"><li>No portal de afiliados da Shopee, peça acesso à <b>Open API</b>.</li><li>Cadastre o AppID e o Secret no GitHub como <span class="code">SHOPEE_APP_ID</span> e <span class="code">SHOPEE_SECRET</span>.</li></ol>`}
+        ${h.shopee?.ok ? '' : `<ol class="steps"><li>No app ou no portal de afiliados da Shopee, copie o link de afiliado do produto.</li><li>Cole no bot do Telegram (pode ser vários, um por linha; opcional: <span class="code">LINK | nome | preço</span>).</li><li>Quando a Shopee liberar a Open API, cadastre <span class="code">SHOPEE_APP_ID</span> e <span class="code">SHOPEE_SECRET</span> no GitHub e o robô passa a achar produtos sozinho.</li></ol>`}
         ${h.reports ? `<p class="small">Relatório: ${esc(h.reports.msg)}</p>` : ''}
       </div>
       <div class="card channel">
         <div class="channel-head"><div class="channel-icon" style="background:#229ED9">T</div><div><h2>Telegram</h2><p>${bot ? `Bot @${esc(bot)}` : 'Canal de ofertas'}</p></div><span style="margin-left:auto">${healthBadge(h.telegram, state.telegram?.channelId ? 'Postando' : 'Bot ok')}</span></div>
         <p>${esc(h.telegram?.msg || 'Ainda não verificado.')}</p>
         ${state.telegram?.channelId ? '' : `<ol class="steps"><li>Crie o bot no <b>@BotFather</b> e cadastre o token como <span class="code">TELEGRAM_BOT_TOKEN</span>.</li><li>Mande <span class="code">/start</span> para o seu bot.</li><li>Crie um canal e adicione o bot como administrador.</li></ol>`}
-      </div>
-      <div class="card channel">
-        <div class="channel-head"><div class="channel-icon" style="background:#FFE600;color:#2D3277">ML</div><div><h2>Mercado Livre</h2><p>Modo assistido</p></div><span style="margin-left:auto"><span class="badge brand">Pelo bot</span></span></div>
-        <p>O Mercado Livre não oferece API pública para gerar link de afiliado. Gere o link em <b>Ferramentas › Gerador de link</b> no portal e mande para o bot: <span class="code">/ml LINK</span>. O Acha Tech busca foto e preço, monta a arte e posta na próxima vez livre.</p>
       </div>
       <div class="card channel">
         <div class="channel-head"><div class="channel-icon" style="background:#25D366">W</div><div><h2>WhatsApp</h2><p>Próxima etapa</p></div><span style="margin-left:auto"><span class="badge">Em breve</span></span></div>
@@ -464,8 +465,9 @@ function viewAjustes() {
         <li><span class="code">/relatorio</span> comissões de ontem, 7 e 30 dias</li>
         <li><span class="code">/pausar</span> e <span class="code">/retomar</span> a postagem</li>
         <li><span class="code">/agora</span> posta na próxima rodada</li>
-        <li><span class="code">/ml LINK</span> agenda um link do Mercado Livre</li>
-        <li><span class="code">/fila</span> links do Mercado Livre na fila</li>
+        <li><span class="code">/fila</span> seus links que ainda vão sair</li>
+        <li><span class="code">/limpar</span> esvazia a fila</li>
+        <li>Para agendar produtos, é só colar links de afiliado da Shopee no bot</li>
       </ol>
       <p class="muted small">O robô roda a cada 15 minutos no GitHub, então os comandos são lidos em até 15 minutos.</p>
     </div>

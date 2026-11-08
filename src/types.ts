@@ -1,4 +1,4 @@
-export type Marketplace = 'shopee' | 'mercadolivre';
+export type Marketplace = 'shopee';
 
 export interface Niche {
   id: string;
@@ -55,7 +55,8 @@ export interface Product {
   seenAt: string;
 }
 
-export interface MLItem {
+/** Link de afiliado que você mandou para o bot (modo manual). */
+export interface QueueItem {
   id: string;
   link: string;
   title: string | null;
@@ -118,7 +119,7 @@ export interface State {
   paused: { telegram: boolean; reason: string | null };
   consecutiveFailures: number;
   catalog: { updatedAt: string | null; products: Product[] };
-  mlQueue: MLItem[];
+  queue: QueueItem[];
   posts: PostRecord[];
   schedule: { nextPostAt: string | null; day: string | null; countToday: number };
   reports: { updatedAt: string | null; days: Record<string, DayReport>; lastSummaryDay: string | null };

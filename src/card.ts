@@ -25,7 +25,6 @@ export interface CardInput {
   discount?: number;
   rating?: number | null;
   sales?: number;
-  marketplace: 'shopee' | 'mercadolivre';
   image: Buffer | null;
 }
 
@@ -38,7 +37,7 @@ export async function renderCard(i: CardInput): Promise<Buffer> {
   const brandText = await textImage(`<span foreground="${i.brandColor}">${esc(i.brand)}</span>`, 'Inter Bold 34', 'Inter-Bold.otf', 700);
   layers.push({ input: brandText, top: 64, left: pad });
   const mk = await textImage(
-    `<span foreground="#6B7280">${i.marketplace === 'shopee' ? 'Shopee' : 'Mercado Livre'}</span>`,
+    `<span foreground="#6B7280">Shopee</span>`,
     'Inter SemiBold 26',
     'Inter-SemiBold.otf',
     300,

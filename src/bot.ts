@@ -1,6 +1,6 @@
 import type { Config, Env, State } from './types.ts';
 import type { TelegramClient, TgUpdate } from './telegram.ts';
-import { parseMLCommand } from './mercadolivre.ts';
+import { parseLinks } from './shopeelink.ts';
 import { brl, escapeHtml } from './copy.ts';
 import { summarize } from './reports.ts';
 import { localDay } from './time.ts';
@@ -14,8 +14,10 @@ export const HELP = [
   '/pausar — para de postar',
   '/retomar — volta a postar',
   '/agora — posta na próxima rodada, sem esperar o intervalo',
-  '/ml LINK — agenda um link de afiliado do Mercado Livre',
-  '/fila — mostra os links do Mercado Livre na fila',
+  '/fila — mostra os links que você mandou e ainda vão sair',
+  '/limpar — esvazia a fila de links',
+  '',
+  '<b>Para adicionar produtos:</b> cole aqui um ou vários links de afiliado da Shopee (um por linha). Se quiser, acrescente nome e preço: <code>LINK | nome | 129,90</code>',
   '',
   'O robô lê seus comandos a cada rodada (cerca de 15 minutos).',
 ].join('\n');
@@ -38,7 +40,7 @@ export function statusText(state: State, config: Config, now: Date): string {
     `Posts hoje: ${count}/${config.disparo.tetoDiarioPorCanal}`,
     `Próximo post: ${state.paused.telegram ? '—' : next}`,
     `Produtos no catálogo: ${state.catalog.products.length}`,
-    `Links do Mercado Livre na fila: ${state.mlQueue.filter((m) => m.status === 'pendente').length}`,
+    `Seus links na fila: ${state.queue.filter((m) => m.status === 'pendente').length}`,
   ];
   const errs = state.log.filter((l) => l.level === 'erro').slice(-2);
   if (errs.length) lines.push('', '<b>Últimos erros</b>', ...errs.map((e) => `• ${escapeHtml(e.msg)}`));
@@ -46,7 +48,7 @@ export function statusText(state: State, config: Config, now: Date): string {
 }
 
 export function reportText(state: State, config: Config, now: Date): string {
-  if (!state.reports.updatedAt) return 'Ainda não há relatório da Shopee. Ele aparece depois que a conexão com a Open API estiver ativa.';
+  if (!state.reports.updatedAt) return 'O relatório de comissões aparece quando a Open API da Shopee estiver liberada. Enquanto isso, veja suas comissões no portal de afiliados da Shopee.';
   const today = localDay(now, config.fusoHorario);
   const yesterday = localDay(new Date(now.getTime() - 86_400_000), config.fusoHorario);
   const y = state.reports.days[yesterday];
@@ -61,7 +63,7 @@ export function reportText(state: State, config: Config, now: Date): string {
     '',
     `Vindo do Acha Tech (30 dias): ${brl(m.appCommission)} · ${m.appOrders} pedidos`,
     '',
-    'Valores estimados; a Shopee confirma depois da entrega. Comissões do Mercado Livre ficam no portal do Mercado Livre.',
+    'Valores estimados; a Shopee confirma depois da entrega.',
   ].join('\n');
 }
 
@@ -142,38 +144,46 @@ export async function handleUpdates(updates: TgUpdate[], state: State, config: C
         await tg.sendMessage(msg.chat.id, 'Ok! Vou postar na próxima rodada (se estiver dentro da janela de horário).');
         break;
       case '/fila': {
-        const pend = state.mlQueue.filter((m) => m.status === 'pendente');
+        const pend = state.queue.filter((m) => m.status === 'pendente');
         await tg.sendMessage(
           msg.chat.id,
-          pend.length ? `<b>Fila do Mercado Livre</b>\n\n${pend.map((m, i) => `${i + 1}. ${escapeHtml(m.title ?? m.link)}`).join('\n')}` : 'A fila do Mercado Livre está vazia.',
+          pend.length ? `<b>Seus links na fila (${pend.length})</b>\n\n${pend.slice(0, 30).map((m, i) => `${i + 1}. ${escapeHtml(m.title ?? m.link)}`).join('\n')}` : 'A fila está vazia. Cole links de afiliado da Shopee aqui para agendar.',
         );
         break;
       }
-      case '/ml': {
-        const parsed = parseMLCommand(text);
-        if ('error' in parsed) {
-          await tg.sendMessage(msg.chat.id, parsed.error);
-          break;
-        }
-        if (state.mlQueue.some((m) => m.link === parsed.link && m.status === 'pendente')) {
-          await tg.sendMessage(msg.chat.id, 'Esse link já está na fila.');
-          break;
-        }
-        state.mlQueue.push({
-          id: `ml${now.getTime()}${state.mlQueue.length}`,
-          link: parsed.link,
-          title: parsed.title,
-          price: parsed.price,
-          image: null,
-          addedAt: now.toISOString(),
-          status: 'pendente',
-        });
-        log(state, 'info', 'Link do Mercado Livre adicionado à fila', now);
-        await tg.sendMessage(msg.chat.id, '✅ Link do Mercado Livre na fila. Ele entra antes dos produtos da Shopee.');
+      case '/limpar': {
+        const n = state.queue.filter((m) => m.status === 'pendente').length;
+        state.queue = state.queue.filter((m) => m.status !== 'pendente');
+        await tg.sendMessage(msg.chat.id, `🧹 Fila esvaziada (${n} links removidos).`);
         break;
       }
+      case '/add':
+        await addLinks(text, state, tg, msg.chat.id, now);
+        break;
       default:
-        await tg.sendMessage(msg.chat.id, `Não conheço esse comando.\n\n${HELP}`);
+        if (/https?:\/\//.test(text)) await addLinks(text, state, tg, msg.chat.id, now);
+        else await tg.sendMessage(msg.chat.id, `Não entendi.\n\n${HELP}`);
     }
   }
+}
+
+async function addLinks(text: string, state: State, tg: TelegramClient, chatId: number, now: Date): Promise<void> {
+  const { items, invalid } = parseLinks(text);
+  let added = 0;
+  let dup = 0;
+  for (const it of items) {
+    if (state.queue.some((m) => m.link === it.link && m.status === 'pendente')) {
+      dup++;
+      continue;
+    }
+    state.queue.push({ id: `m${now.getTime().toString(36)}${state.queue.length}`, link: it.link, title: it.title, price: it.price, image: null, addedAt: now.toISOString(), status: 'pendente' });
+    added++;
+  }
+  if (added) log(state, 'info', `${added} link(s) seu(s) adicionado(s) à fila`, now);
+  const parts: string[] = [];
+  if (added) parts.push(`✅ ${added} link(s) na fila. Eles saem antes dos produtos automáticos, respeitando o intervalo e o limite diário.`);
+  if (dup) parts.push(`${dup} já estava(m) na fila.`);
+  if (invalid.length) parts.push(`⚠️ ${invalid.length} link(s) não são da Shopee e foram ignorados.`);
+  if (!parts.length) parts.push('Não encontrei nenhum link da Shopee nessa mensagem.');
+  await tg.sendMessage(chatId, parts.join('\n'));
 }
