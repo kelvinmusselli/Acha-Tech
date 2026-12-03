@@ -17,7 +17,7 @@ export const HELP = [
   '/fila — mostra os links que você mandou e ainda vão sair',
   '/limpar — esvazia a fila de links',
   '',
-  '<b>Para adicionar produtos:</b> cole aqui um ou vários links de afiliado da Shopee (um por linha). Se quiser, acrescente nome e preço: <code>LINK | nome | 129,90</code>',
+  '<b>Para adicionar produtos:</b> cole aqui links oficiais de afiliado da Shopee ou do Mercado Livre (um por linha). Se quiser, acrescente nome e preço: <code>LINK | nome | 129,90</code>',
   '',
   'O robô lê seus comandos a cada rodada (cerca de 15 minutos).',
 ].join('\n');
@@ -149,7 +149,7 @@ export async function handleUpdates(updates: TgUpdate[], state: State, config: C
         const pend = state.queue.filter((m) => m.status === 'pendente');
         await tg.sendMessage(
           msg.chat.id,
-          pend.length ? `<b>Seus links na fila (${pend.length})</b>\n\n${pend.slice(0, 30).map((m, i) => `${i + 1}. ${escapeHtml(m.title ?? m.link)}`).join('\n')}` : 'A fila está vazia. Cole links de afiliado da Shopee aqui para agendar.',
+          pend.length ? `<b>Seus links na fila (${pend.length})</b>\n\n${pend.slice(0, 30).map((m, i) => `${i + 1}. ${escapeHtml(m.title ?? m.link)}`).join('\n')}` : 'A fila está vazia. Cole links oficiais de afiliado da Shopee ou do Mercado Livre aqui para agendar.',
         );
         break;
       }
@@ -178,14 +178,14 @@ async function addLinks(text: string, state: State, tg: TelegramClient, chatId: 
       dup++;
       continue;
     }
-    state.queue.push({ id: `m${now.getTime().toString(36)}${state.queue.length}`, link: it.link, title: it.title, price: it.price, image: null, addedAt: now.toISOString(), status: 'pendente' });
+    state.queue.push({ id: `m${now.getTime().toString(36)}${state.queue.length}`, marketplace: it.marketplace, link: it.link, title: it.title, price: it.price, image: null, addedAt: now.toISOString(), status: 'pendente' });
     added++;
   }
   if (added) log(state, 'info', `${added} link(s) seu(s) adicionado(s) à fila`, now);
   const parts: string[] = [];
   if (added) parts.push(`✅ ${added} link(s) na fila. Eles saem antes dos produtos automáticos, respeitando o intervalo e o limite diário.`);
   if (dup) parts.push(`${dup} já estava(m) na fila.`);
-  if (invalid.length) parts.push(`⚠️ ${invalid.length} link(s) não são da Shopee e foram ignorados.`);
-  if (!parts.length) parts.push('Não encontrei nenhum link da Shopee nessa mensagem.');
+  if (invalid.length) parts.push(`⚠️ ${invalid.length} link(s) não reconhecido(s) como Shopee ou Mercado Livre e foram ignorados.`);
+  if (!parts.length) parts.push('Não encontrei nenhum link oficial da Shopee ou do Mercado Livre nessa mensagem.');
   await tg.sendMessage(chatId, parts.join('\n'));
 }
