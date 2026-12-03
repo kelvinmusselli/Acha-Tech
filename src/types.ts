@@ -10,7 +10,9 @@ export interface Niche {
 export interface Config {
   marca: string;
   corDaMarca: string;
-  canalTelegram?: string;\n  /** URL pública da lista oficial de afiliados do Mercado Livre. */\n  mercadoLivreListaUrl?: string;
+  canalTelegram?: string;
+  /** URL pública da lista oficial de afiliados do Mercado Livre. */
+  mercadoLivreListaUrl?: string;
   fusoHorario: string;
   disparo: {
     janelaInicio: string;
