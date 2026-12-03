@@ -8,6 +8,8 @@ import type { FetchLike } from './shopee.ts';
 
 const SHOPEE_HOSTS = /(^|\.)(shopee\.com\.br|shope\.ee|shp\.ee)$/i;
 
+const MERCADO_LIVRE_HOSTS = /(^|\.)((mercadolivre|mercadolibre)\.com\.br|meli\.la)$/i;
+
 export function isShopeeUrl(raw: string): boolean {
   try {
     const u = new URL(raw);
