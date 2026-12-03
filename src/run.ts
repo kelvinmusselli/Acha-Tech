@@ -2,7 +2,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { loadConfig, loadEnv } from './config.ts';
 import type { Config, Env, QueueItem, PostRecord, Product, State } from './types.ts';
-import { ShopeeClient, type FetchLike } from './shopee.ts';
+import { ShopeeClient, type FetchLike } from './shopee.ts';\nimport { postMercadoLivreList } from './mercadolivre.ts';
 import { TelegramClient } from './telegram.ts';
 import { refreshCatalog, normalizeOffer, scoreProduct, passesFilters } from './catalog.ts';
 import { shouldPost, pickCandidates, registerPost } from './scheduler.ts';
@@ -79,6 +79,25 @@ export async function runOnce(deps: RunDeps): Promise<State> {
     }
   } else {
     state.health.telegram = health(false, 'Falta o segredo TELEGRAM_BOT_TOKEN', now);
+  }
+
+  // 1.5) Lista oficial de afiliados do Mercado Livre
+  // O programa de afiliados não expõe uma API pública de catálogo para este fluxo.
+  // Por isso, o robô publica a lista oficial, sem scraping ou endpoints não documentados.
+  if (tg && state.telegram.channelId && config.mercadoLivreListaUrl) {
+    const decision = shouldPost(state, config, now);
+    if (decision.post) {
+      try {
+        const posted = await postMercadoLivreList(state, config, tg, config.mercadoLivreListaUrl, now);
+        if (posted) {
+          registerPost(state, config, now, random);
+          log(state, 'info', 'Lista oficial do Mercado Livre publicada', now);
+        }
+      } catch (e) {
+        state.health.telegram = health(false, (e as Error).message, now);
+        log(state, 'erro', `Mercado Livre: ${(e as Error).message}`, now);
+      }
+    }
   }
 
   // 2) Catálogo Shopee
