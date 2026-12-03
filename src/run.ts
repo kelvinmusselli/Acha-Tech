@@ -85,7 +85,7 @@ export async function runOnce(deps: RunDeps): Promise<State> {
   // 1.5) Lista oficial de afiliados do Mercado Livre
   // O programa de afiliados não expõe uma API pública de catálogo para este fluxo.
   // Por isso, o robô publica a lista oficial, sem scraping ou endpoints não documentados.
-  if (tg && state.telegram.channelId && config.mercadoLivreListaUrl) {
+  if (tg && state.telegram.channelId && config.mercadoLivreListaUrl && !env.demo) {
     const decision = shouldPost(state, config, now);
     if (decision.post) {
       try {
