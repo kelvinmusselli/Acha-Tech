@@ -243,14 +243,17 @@ async function postManual(item: QueueItem, state: State, config: Config, tg: Tel
     item.price = item.price ?? info.price;
     item.image = item.image ?? info.image;
   }
-  const name = item.title ?? 'Achado na Shopee';
-  const base: PostRecord = { id: item.id, at: now.toISOString(), channel: 'telegram', marketplace: 'shopee', productId: `manual:${item.link}`, name, price: item.price, link: item.link, niche: 'manual', index: null, ok: false };
+  const marketplace = item.marketplace ?? 'shopee';
+  const isMercadoLivre = marketplace === 'mercado_livre';
+  const name = item.title ?? (isMercadoLivre ? 'Achado no Mercado Livre' : 'Achado na Shopee');
+  const base: PostRecord = { id: item.id, at: now.toISOString(), channel: 'telegram', marketplace, productId: `manual:${item.link}`, name, price: item.price, link: item.link, niche: 'manual', index: null, ok: false };
   try {
     const caption = buildCaption({ hook: pickHook('manual', now.getMinutes()), name, price: item.price, link: item.link });
     const photo = await buildPhoto(config, { name, price: item.price, image: item.image }, fetcher);
-    if (photo) await tg.sendOffer(state.telegram.channelId!, caption, item.link, 'Ver na Shopee', photo);
-    else if (item.image) await tg.sendOffer(state.telegram.channelId!, caption, item.link, 'Ver na Shopee', item.image);
-    else await tg.sendText(state.telegram.channelId!, caption, item.link, 'Ver na Shopee');
+    const button = isMercadoLivre ? 'Ver no Mercado Livre' : 'Ver na Shopee';
+    if (photo) await tg.sendOffer(state.telegram.channelId!, caption, item.link, button, photo);
+    else if (item.image) await tg.sendOffer(state.telegram.channelId!, caption, item.link, button, item.image);
+    else await tg.sendText(state.telegram.channelId!, caption, item.link, button);
     item.status = 'postado';
     return { ...base, ok: true };
   } catch (e) {
