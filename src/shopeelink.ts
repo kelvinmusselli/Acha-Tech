@@ -17,10 +17,20 @@ export function isShopeeUrl(raw: string): boolean {
   }
 }
 
+export function isMercadoLivreUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw);
+    return u.protocol === 'https:' && MERCADO_LIVRE_HOSTS.test(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
 export interface ParsedLink {
   link: string;
   title: string | null;
   price: number | null;
+  marketplace: 'shopee' | 'mercado_livre';
 }
 
 export function parsePrice(raw: string | undefined): number | null {
@@ -41,11 +51,12 @@ export function parseLinks(text: string): { items: ParsedLink[]; invalid: string
     const [first, titlePart, pricePart] = line.split('|').map((s) => s.trim());
     const url = first.match(/https?:\/\/\S+/)?.[0];
     if (!url) continue;
-    if (!isShopeeUrl(url)) {
+    const marketplace = isShopeeUrl(url) ? 'shopee' : isMercadoLivreUrl(url) ? 'mercado_livre' : null;
+    if (!marketplace) {
       invalid.push(url);
       continue;
     }
-    items.push({ link: url, title: titlePart || null, price: parsePrice(pricePart) });
+    items.push({ link: url, title: titlePart || null, price: parsePrice(pricePart), marketplace });
   }
   return { items, invalid };
 }
