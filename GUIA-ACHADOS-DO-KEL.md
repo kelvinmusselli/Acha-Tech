@@ -43,8 +43,8 @@ Depois que o workflow criar o branch `gh-pages`, ative **Settings > Pages > Depl
 ## 5. Regras configuradas
 
 - Brasil: `America/Sao_Paulo`.
-- Janela: 08:00–23:00, com execução programada a cada 15 minutos.
-- Um post por rodada; intervalo mínimo de 30 minutos; até 30 posts por dia.
+- Janela: 08:00–23:00, com execução programada a cada 5 minutos.
+- Um post por rodada; intervalo mínimo de 5 minutos; até 90 posts por dia.
 - Desconto mínimo 20%, comissão mínima 5%, nota mínima 4,5 e vendas mínimas 50.
 - Faixa de preço: R$ 20 a R$ 1.000,00.
 - Não repetir o mesmo produto em menos de 7 dias.

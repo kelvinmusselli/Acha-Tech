@@ -16,7 +16,7 @@ export function validateConfig(c: Config): void {
   if (!(c.disparo.intervaloMinMinutos > 0)) errs.push('disparo.intervaloMinMinutos deve ser maior que 0');
   if (c.disparo.intervaloMaxMinutos < c.disparo.intervaloMinMinutos) errs.push('intervaloMax deve ser >= intervaloMin');
   if (!(c.disparo.produtosPorRodada >= 1 && c.disparo.produtosPorRodada <= 5)) errs.push('produtosPorRodada entre 1 e 5');
-  if (!(c.disparo.tetoDiarioPorCanal >= 1 && c.disparo.tetoDiarioPorCanal <= 60)) errs.push('tetoDiarioPorCanal entre 1 e 60');
+  if (!(c.disparo.tetoDiarioPorCanal >= 1 && c.disparo.tetoDiarioPorCanal <= 90)) errs.push('tetoDiarioPorCanal entre 1 e 90');
   if (c.filtros.precoMaximo < c.filtros.precoMinimo) errs.push('precoMaximo deve ser >= precoMinimo');
   if (c.filtros.descontoMinimoPercentual !== undefined && (!(c.filtros.descontoMinimoPercentual >= 0) || c.filtros.descontoMinimoPercentual > 100)) errs.push('descontoMinimoPercentual deve estar entre 0 e 100');
   if (c.canalTelegram && !/^@[a-zA-Z0-9_]{5,32}$/.test(c.canalTelegram)) errs.push('canalTelegram deve ser um @username público válido');
