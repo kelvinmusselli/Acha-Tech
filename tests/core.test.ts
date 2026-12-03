@@ -118,7 +118,8 @@ describe('Catálogo e índice', () => {
     const f = config.filtros;
     expect(passesFilters(product(), f)).toBe(true);
     expect(passesFilters(product({ rating: 4.2 }), f)).toBe(false);
-    expect(passesFilters(product({ price: 20 }), f)).toBe(false);
+    expect(passesFilters(product({ price: f.precoMinimo - 0.01 }), f)).toBe(false);
+    expect(passesFilters(product({ price: f.precoMinimo }), f)).toBe(true);
     expect(passesFilters(product({ commissionRate: 0.01 }), f)).toBe(false);
     expect(passesFilters(product({ sales: 3 }), f)).toBe(false);
     expect(passesFilters(product({ discount: 10 }), f)).toBe(false);
