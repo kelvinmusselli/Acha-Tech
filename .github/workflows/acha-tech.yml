@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['config/**', 'site/**', 'src/**', 'package.json']
+    paths: ['config/**', 'site/**', 'src/**', 'tests/**', 'package.json', 'package-lock.json', '.github/workflows/acha-tech.yml']
 
 permissions:
   contents: write
