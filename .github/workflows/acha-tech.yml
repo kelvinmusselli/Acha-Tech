@@ -35,7 +35,28 @@ jobs:
       - name: Instalar dependências
         run: npm ci --no-audit --no-fund
 
+      - name: Rodar testes e verificar tipos
+        if: github.event_name != 'schedule'
+        run: |
+          npm run typecheck
+          npm test
+
+      - name: Verificar segredos obrigatórios
+        id: credentials
+        env:
+          DASHBOARD_PASSWORD: ${{ secrets.DASHBOARD_PASSWORD }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_OWNER_ID: ${{ secrets.TELEGRAM_OWNER_ID }}
+        run: |
+          if [ -n "$DASHBOARD_PASSWORD" ] && [ -n "$TELEGRAM_BOT_TOKEN" ] && [ -n "$TELEGRAM_OWNER_ID" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "Configuração incompleta: cadastre DASHBOARD_PASSWORD, TELEGRAM_BOT_TOKEN e TELEGRAM_OWNER_ID em Actions Secrets. Nenhum produto será publicado."
+          fi
+
       - name: Recuperar os dados da última rodada
+        if: steps.credentials.outputs.ready == 'true'
         run: |
           mkdir -p publish
           if git ls-remote --exit-code --heads origin gh-pages >/dev/null 2>&1; then
@@ -45,6 +66,7 @@ jobs:
           if [ -f publish/data.enc.json ]; then echo "Dados anteriores encontrados."; else echo "Primeira rodada: começando do zero."; fi
 
       - name: Rodada (Telegram, catálogo Shopee, postagem, relatórios)
+        if: steps.credentials.outputs.ready == 'true'
         env:
           SHOPEE_APP_ID: ${{ secrets.SHOPEE_APP_ID }}
           SHOPEE_SECRET: ${{ secrets.SHOPEE_SECRET }}
@@ -56,6 +78,7 @@ jobs:
         run: npx tsx src/run.ts
 
       - name: Publicar painel e dados (branch gh-pages)
+        if: steps.credentials.outputs.ready == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -71,6 +94,7 @@ jobs:
           git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" gh-pages
 
       - name: Manter o agendamento ativo
+        if: steps.credentials.outputs.ready == 'true'
         # O GitHub desliga agendamentos de repositórios sem commits por 60 dias.
         # Uma vez a cada ~45 dias sem mudanças, registra um commit vazio no main.
         env:

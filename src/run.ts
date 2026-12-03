@@ -50,9 +50,30 @@ export async function runOnce(deps: RunDeps): Promise<State> {
       const me = await tg.getMe();
       state.telegram.botUsername = me.username;
       const updates = await tg.getUpdates(state.telegram.offset);
-      await handleUpdates(updates, state, config, env, tg, now);
-      state.health.telegram = health(true, state.telegram.channelId ? `Conectado a ${state.telegram.channelTitle}` : 'Bot ok — falta adicioná-lo como administrador de um canal', now);
+      if (!env.demo && !env.telegramOwnerId) {
+        // Impede que a primeira pessoa que enviar /start assuma o controle do bot.
+        state.telegram.channelId = null;
+        state.telegram.channelTitle = null;
+        state.health.telegram = health(false, 'Cadastre TELEGRAM_OWNER_ID nos Secrets do GitHub para autorizar o dono do bot.', now);
+      } else {
+        await handleUpdates(updates, state, config, env, tg, now);
+        if (!env.demo && config.canalTelegram) {
+          // A checagem é repetida a cada rodada: só o canal escolhido pode receber publicações.
+          const chat = await tg.getChat(config.canalTelegram);
+          const member = await tg.getChatMember(chat.id, me.id);
+          if (chat.type !== 'channel' || member.status !== 'administrator' || member.can_post_messages !== true) {
+            throw new Error(`O bot precisa ser administrador com permissão de postar em ${config.canalTelegram}`);
+          }
+          state.telegram.channelId = chat.id;
+          state.telegram.channelTitle = chat.title ?? config.canalTelegram;
+        }
+        state.health.telegram = health(true, state.telegram.channelId ? `Conectado a ${state.telegram.channelTitle}` : 'Bot ok — falta adicioná-lo como administrador de um canal', now);
+      }
     } catch (e) {
+      if (!env.demo && config.canalTelegram) {
+        state.telegram.channelId = null;
+        state.telegram.channelTitle = null;
+      }
       state.health.telegram = health(false, (e as Error).message, now);
       log(state, 'erro', (e as Error).message, now);
     }
@@ -154,7 +175,7 @@ async function revalidate(p: Product, config: Config, shopee: ShopeeClient | nul
     fresh.index = scoreProduct(fresh, config.pesosDoIndice);
     return fresh;
   } catch {
-    return p; // falha temporária: segue com os dados de até poucas horas atrás
+    return null; // não publica preço potencialmente desatualizado quando a revalidação falhar
   }
 }
 

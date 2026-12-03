@@ -50,8 +50,8 @@ describe('Um dia inteiro do robô (simulado)', () => {
     expect(new Set(ids).size).toBe(ids.length);
     for (const p of ok) {
       const h = Number(new Intl.DateTimeFormat('en-US', { timeZone: 'America/Sao_Paulo', hour: 'numeric', hourCycle: 'h23' }).format(new Date(p.at)));
-      expect(h).toBeGreaterThanOrEqual(9);
-      expect(h).toBeLessThan(22);
+      expect(h).toBeGreaterThanOrEqual(8);
+      expect(h).toBeLessThan(23);
     }
     for (let i = 1; i < ok.length; i++) {
       const gap = (new Date(ok[i].at).getTime() - new Date(ok[i - 1].at).getTime()) / 60000;

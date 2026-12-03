@@ -10,6 +10,7 @@ export interface Niche {
 export interface Config {
   marca: string;
   corDaMarca: string;
+  canalTelegram?: string;
   fusoHorario: string;
   disparo: {
     janelaInicio: string;
@@ -26,6 +27,7 @@ export interface Config {
     precoMinimo: number;
     precoMaximo: number;
     comissaoMinimaPercentual: number;
+    descontoMinimoPercentual?: number;
     vendasMinimas: number;
   };
   pesosDoIndice: { comissao: number; vendas: number; nota: number; desconto: number };

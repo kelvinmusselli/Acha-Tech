@@ -121,6 +121,7 @@ describe('Catálogo e índice', () => {
     expect(passesFilters(product({ price: 20 }), f)).toBe(false);
     expect(passesFilters(product({ commissionRate: 0.01 }), f)).toBe(false);
     expect(passesFilters(product({ sales: 3 }), f)).toBe(false);
+    expect(passesFilters(product({ discount: 10 }), f)).toBe(false);
     expect(passesFilters(product({ price: null }), f)).toBe(false);
   });
 });

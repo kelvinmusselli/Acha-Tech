@@ -14,7 +14,7 @@ export interface TgUpdate {
   message?: TgMessage;
   channel_post?: TgMessage;
   my_chat_member?: {
-    chat: { id: number; type: string; title?: string };
+    chat: { id: number; type: string; title?: string; username?: string };
     from: { id: number };
     new_chat_member: { status: string; user: { id: number } };
   };
@@ -59,6 +59,14 @@ export class TelegramClient {
 
   getMe() {
     return this.call<{ id: number; username: string }>('getMe');
+  }
+
+  getChat(chatId: string | number) {
+    return this.call<{ id: number; type: string; title?: string; username?: string }>('getChat', { chat_id: chatId });
+  }
+
+  getChatMember(chatId: number, userId: number) {
+    return this.call<{ status: string; can_post_messages?: boolean }>('getChatMember', { chat_id: chatId, user_id: userId });
   }
 
   getUpdates(offset: number) {

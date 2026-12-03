@@ -59,6 +59,7 @@ export function passesFilters(p: Product, f: Config['filtros']): boolean {
   if (p.rating !== null && p.rating < f.notaMinima) return false;
   if (p.rating === null) return false;
   if (p.commissionRate * 100 < f.comissaoMinimaPercentual) return false;
+  if (p.discount < (f.descontoMinimoPercentual ?? 0)) return false;
   if (p.sales < f.vendasMinimas) return false;
   return true;
 }

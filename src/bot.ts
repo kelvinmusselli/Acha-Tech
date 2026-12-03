@@ -7,7 +7,7 @@ import { localDay } from './time.ts';
 import { log } from './store.ts';
 
 export const HELP = [
-  '<b>Acha Tech — comandos</b>',
+  '<b>Achados do Kel — comandos</b>',
   '',
   '/status — como está o robô agora',
   '/relatorio — comissões de ontem, 7 e 30 dias',
@@ -74,8 +74,10 @@ export async function handleUpdates(updates: TgUpdate[], state: State, config: C
 
     if (u.my_chat_member) {
       const m = u.my_chat_member;
-      const isTarget = m.chat.type === 'channel' || m.chat.type === 'supergroup' || m.chat.type === 'group';
+      // Em produção, nunca vincular a grupos ou canais diferentes do autorizado.
+      const isTarget = m.chat.type === 'channel';
       if (!isTarget) continue;
+      if (!env.demo && config.canalTelegram && `@${m.chat.username ?? ''}`.toLowerCase() !== config.canalTelegram.toLowerCase()) continue;
       const owner = ownerOf(state, env);
       if (m.new_chat_member.status === 'administrator') {
         if (owner && m.from.id !== owner) {
@@ -107,7 +109,7 @@ export async function handleUpdates(updates: TgUpdate[], state: State, config: C
       log(state, 'info', 'Dono do bot registrado', now);
       await tg.sendMessage(
         msg.chat.id,
-        `Oi! Eu sou o robô do <b>Acha Tech</b> e agora só obedeço você.\n\nPróximo passo: crie um canal no Telegram, entre em Administradores e adicione este bot com permissão de postar.\n\n${HELP}`,
+        `Oi! Eu sou o robô do <b>Achados do Kel</b> e agora só obedeço você.\n\nPróximo passo: crie um canal no Telegram, entre em Administradores e adicione este bot com permissão de postar.\n\n${HELP}`,
       );
       continue;
     }
