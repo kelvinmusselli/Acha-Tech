@@ -62,6 +62,7 @@ export interface Product {
 /** Link de afiliado que você mandou para o bot (modo manual). */
 export interface QueueItem {
   id: string;
+  marketplace?: Marketplace;
   link: string;
   title: string | null;
   price: number | null;
