@@ -1,6 +1,6 @@
 import type { Config, Env, State } from './types.ts';
 import type { TelegramClient, TgUpdate } from './telegram.ts';
-import { parseLinks } from './shopeelink.ts';
+import { isMercadoLivreUrl, parseLinks } from './shopeelink.ts';
 import { brl, escapeHtml } from './copy.ts';
 import { summarize } from './reports.ts';
 import { localDay } from './time.ts';
@@ -178,7 +178,7 @@ async function addLinks(text: string, state: State, tg: TelegramClient, chatId: 
       dup++;
       continue;
     }
-    state.queue.push({ id: `m${now.getTime().toString(36)}${state.queue.length}`, marketplace: it.marketplace, link: it.link, title: it.title, price: it.price, image: null, addedAt: now.toISOString(), status: 'pendente' });
+    state.queue.push({ id: `m${now.getTime().toString(36)}${state.queue.length}`, marketplace: isMercadoLivreUrl(it.link) ? 'mercado_livre' : 'shopee', link: it.link, title: it.title, price: it.price, image: null, addedAt: now.toISOString(), status: 'pendente' });
     added++;
   }
   if (added) log(state, 'info', `${added} link(s) seu(s) adicionado(s) à fila`, now);
