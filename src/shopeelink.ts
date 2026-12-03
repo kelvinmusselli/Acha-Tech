@@ -32,7 +32,6 @@ export interface ParsedLink {
   link: string;
   title: string | null;
   price: number | null;
-  marketplace: 'shopee' | 'mercado_livre';
 }
 
 export function parsePrice(raw: string | undefined): number | null {
@@ -58,7 +57,7 @@ export function parseLinks(text: string): { items: ParsedLink[]; invalid: string
       invalid.push(url);
       continue;
     }
-    items.push({ link: url, title: titlePart || null, price: parsePrice(pricePart), marketplace });
+    items.push({ link: url, title: titlePart || null, price: parsePrice(pricePart) });
   }
   return { items, invalid };
 }
