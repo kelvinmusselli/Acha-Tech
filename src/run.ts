@@ -2,7 +2,8 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { loadConfig, loadEnv } from './config.ts';
 import type { Config, Env, QueueItem, PostRecord, Product, State } from './types.ts';
-import { ShopeeClient, type FetchLike } from './shopee.ts';\nimport { postMercadoLivreList } from './mercadolivre.ts';
+import { ShopeeClient, type FetchLike } from './shopee.ts';
+import { postMercadoLivreList } from './mercadolivre.ts';
 import { TelegramClient } from './telegram.ts';
 import { refreshCatalog, normalizeOffer, scoreProduct, passesFilters } from './catalog.ts';
 import { shouldPost, pickCandidates, registerPost } from './scheduler.ts';
@@ -157,7 +158,10 @@ export async function runOnce(deps: RunDeps): Promise<State> {
             state.paused = { telegram: true, reason: `${state.consecutiveFailures} falhas seguidas` };
             log(state, 'erro', 'Postagem pausada automaticamente por falhas seguidas', now);
             const owner = ownerOf(state, env);
-            if (owner) await tg.sendMessage(owner, `⚠️ Pausei a postagem depois de ${state.consecutiveFailures} falhas seguidas.\nÚltimo erro: ${escapeHtml(rec.error ?? '')}\n\nMande /retomar quando quiser tentar de novo.`).catch(() => {});
+            if (owner) await tg.sendMessage(owner, `⚠️ Pausei a postagem depois de ${state.consecutiveFailures} falhas seguidas.
+Último erro: ${escapeHtml(rec.error ?? '')}
+
+Mande /retomar quando quiser tentar de novo.`).catch(() => {});
             break;
           }
         }
@@ -172,7 +176,11 @@ export async function runOnce(deps: RunDeps): Promise<State> {
   if (tg && owner && localParts(now, config.fusoHorario).hour >= config.relatorios.horaDoResumoDiario && state.reports.lastSummaryDay !== today) {
     const postsToday = state.posts.filter((p) => p.ok && localDay(new Date(p.at), config.fusoHorario) === today).length;
     await tg
-      .sendMessage(owner, `🌙 <b>Resumo do dia</b>\n\nPosts publicados hoje: ${postsToday}\n\n${reportText(state, config, now)}`)
+      .sendMessage(owner, `🌙 <b>Resumo do dia</b>
+
+Posts publicados hoje: ${postsToday}
+
+${reportText(state, config, now)}`)
       .then(() => {
         state.reports.lastSummaryDay = today;
       })
