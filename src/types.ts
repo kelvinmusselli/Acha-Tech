@@ -1,4 +1,4 @@
-export type Marketplace = 'shopee';
+export type Marketplace = 'shopee' | 'mercado_livre';
 
 export interface Niche {
   id: string;
@@ -10,7 +10,7 @@ export interface Niche {
 export interface Config {
   marca: string;
   corDaMarca: string;
-  canalTelegram?: string;
+  canalTelegram?: string;\n  /** URL pública da lista oficial de afiliados do Mercado Livre. */\n  mercadoLivreListaUrl?: string;
   fusoHorario: string;
   disparo: {
     janelaInicio: string;
